@@ -51,6 +51,8 @@ extern AutoBindShader::sh_posedge    g_ShPosEdge;
 extern AutoBindShader::sh_outports   g_ShOutPorts;
 #include "sh_init.h"
 extern AutoBindShader::sh_init       g_ShInit;
+#include "sh_clocks.h"
+extern AutoBindShader::sh_clocks     g_ShClocks;
 
 typedef GPUMESH_MVF2(mvf_vertex_2f, mvf_texcoord0_2f) mvf_simple;
 typedef GPUMesh_GL_VBO<mvf_simple>  GLMesh;
@@ -63,7 +65,8 @@ extern GLTimer                       g_GPU_timer;
 
 void simulInit_gpu(
   const vector<t_lut>& luts,
-  const vector<int>&   ones
+  const vector<int>&   ones,
+  const t_clocks&      clocks
 );
 
 void simulBegin_gpu(
@@ -78,6 +81,8 @@ void simulCycle_gpu(
   const vector<int>&   step_ends);
 
 bool simulReadback_gpu();
+
+void simulReadOutputs_gpu(int num, vector<uint>& _outputs);
 
 void simulPrintOutput_gpu(const vector<pair<string, int> >& outbits);
 

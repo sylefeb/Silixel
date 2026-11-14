@@ -87,6 +87,8 @@ vector<int>      g_cpu_fanout;
 vector<uchar>    g_cpu_depths;
 vector<uchar>    g_cpu_outputs;
 vector<int>      g_cpu_computelists;
+t_clocks         g_clocks;
+t_clock_state    g_cpu_clock_state;
 
 AutoPtr<GLMesh>  g_Quad;
 GLTimer          g_GPU_timer;
@@ -232,8 +234,8 @@ void simulCPU()
     const int N_measures = 100;
     Elapsed el;
     while (num_measures++ < N_measures) {
-      simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
-      simulPosEdge_cpu(g_luts, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
+      simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
+      simulPosEdge_cpu(g_luts, g_clocks, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
       int vs = simulCPU_output("out_video_vs");
       int hs = simulCPU_output("out_video_hs");
       int r = 0;
@@ -259,8 +261,8 @@ void simulCPU()
     const int N_measures = 20;
     Elapsed el;
     while (num_measures++ < N_measures) {
-      simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
-      simulPosEdge_cpu(g_luts, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
+      simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
+      simulPosEdge_cpu(g_luts, g_clocks, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
     }
     auto ms = el.elapsed();
     if (ms > 0) {
@@ -340,8 +342,58 @@ void mainRender()
 
 /* -------------------------------------------------------- */
 
+// simulates on both the GPU and the CPU, comparing the D/Q outputs of all LUTs
+// after each cycle; returns the number of cycles with differences
+int compareGPUCPU(int num_cycles)
+{
+  vector<uint> gpu_outputs;
+  vector<int>  toggles(g_clocks.domains.size(), 0); // Q changes per clock domain
+  int          num_diff_cycles = 0;
+  simulBegin_gpu(g_luts, g_step_starts, g_step_ends, g_ones);
+  ForIndex(cy, num_cycles) {
+    vector<uchar> before = g_cpu_outputs;
+    simulCycle_gpu(g_luts, g_step_starts, g_step_ends);
+    simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
+    simulPosEdge_cpu(g_luts, g_clocks, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
+    simulReadOutputs_gpu((int)g_luts.size(), gpu_outputs);
+    int num_diff = 0;
+    ForIndex(l, (int)g_luts.size()) {
+      if ((gpu_outputs[l] & 3) != (uint)(g_cpu_outputs[l] & 3)) {
+        if (num_diff_cycles == 0 && num_diff < 8) {
+          fprintf(stderr, "cycle %d, LUT %d: GPU %d%d CPU %d%d (QD)\n", (int)cy, (int)l,
+            (gpu_outputs[l] >> 1) & 1, gpu_outputs[l] & 1, (g_cpu_outputs[l] >> 1) & 1, g_cpu_outputs[l] & 1);
+        }
+        ++num_diff;
+      }
+      if ((before[l] ^ g_cpu_outputs[l]) & 2) {
+        ++toggles[g_luts[l].clock];
+      }
+    }
+    if (num_diff) ++num_diff_cycles;
+  }
+  simulEnd_gpu();
+  fprintf(stderr, "compared %d cycles, %d LUTs: %d cycles with differences\n",
+    num_cycles, (int)g_luts.size(), num_diff_cycles);
+  ForIndex(d, (int)toggles.size()) {
+    fprintf(stderr, "  domain %d (%s): %d register changes\n", (int)d, g_clocks.domains[d].name.c_str(), toggles[d]);
+  }
+  return num_diff_cycles;
+}
+
+/* -------------------------------------------------------- */
+
 int main(int argc, char **argv)
 {
+  string blif_path   = SRC_PATH "/build/synth.blif";
+  int    num_compare = 0;
+  for (int i = 1; i < argc; ++i) {
+    if (strcmp(argv[i], "--blif") == 0 && i + 1 < argc) {
+      blif_path = argv[++i];
+    } else if (strcmp(argv[i], "--compare") == 0 && i + 1 < argc) {
+      num_compare = atoi(argv[++i]); // compare GPU and CPU on a number of cycles, then exit
+    }
+  }
+
   try {
 
     /// init simple UI (glut clone for both GL and D3D)
@@ -379,13 +431,13 @@ int main(int argc, char **argv)
 
     /// load up design
     vector<pair<string,int> > outbits;
-    readDesign(SRC_PATH "/build/synth.blif", g_luts, g_brams, outbits, g_ones, g_indices);
+    readDesign(blif_path.c_str(), g_luts, g_brams, outbits, g_ones, g_indices, g_clocks);
     
     if (!g_brams.empty()) {
       g_Use_GPU = false;
     }
 
-    analyze(g_luts, g_brams, outbits, g_indices, g_ones, g_step_starts, g_step_ends, g_cpu_depths);
+    analyze(g_luts, g_brams, outbits, g_indices, g_ones, g_clocks, g_step_starts, g_step_ends, g_cpu_depths);
 
     buildFanout(g_luts, g_cpu_fanout);
 
@@ -396,10 +448,10 @@ int main(int argc, char **argv)
     g_OutPortsValues.allocate(rank * CYCLE_BUFFER_LEN);
 
     /// GPU buffers init
-    simulInit_gpu(g_luts, g_ones);
+    simulInit_gpu(g_luts, g_ones, g_clocks);
 
     // init CPU simulation
-    simulInit_cpu(g_luts, g_brams, g_step_starts, g_step_ends, g_ones, g_cpu_computelists, g_cpu_outputs);
+    simulInit_cpu(g_luts, g_brams, g_clocks, g_step_starts, g_step_ends, g_ones, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
 
     /// Quick benchmarking at startup
 #if 0
@@ -430,8 +482,8 @@ int main(int argc, char **argv)
         Elapsed el;
         int n_cycles = 1000;
         ForIndex(cy, n_cycles) {
-          simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
-          simulPosEdge_cpu(g_luts, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_computelists, g_cpu_outputs);
+          simulCycle_cpu(g_luts, g_brams, g_cpu_depths, g_step_starts, g_step_ends, g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
+          simulPosEdge_cpu(g_luts, g_clocks, g_cpu_depths, (int)g_step_starts.size(), g_cpu_fanout, g_cpu_clock_state, g_cpu_computelists, g_cpu_outputs);
         }
         auto ms = el.elapsed();
         printf("[CPU] %d msec, ~ %f Hz, cycle time: %f usec\n",
@@ -441,6 +493,17 @@ int main(int argc, char **argv)
       }
     }
 #endif
+
+    if (num_compare > 0) {
+      if (!g_brams.empty()) {
+        fprintf(stderr, "<error> design has BRAMs, simulated on CPU only\n");
+        return (-1);
+      }
+      int num_diff_cycles = compareGPUCPU(num_compare);
+      simulTerminate_gpu();
+      SimpleUI::shutdown();
+      return (num_diff_cycles == 0 ? 0 : 1);
+    }
 
     /// shader parameters
     g_ShVisu.begin();

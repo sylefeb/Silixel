@@ -43,6 +43,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 typedef struct {
   std::string input;
   std::string output;
+  std::string type;  // re (rising edge), fe (falling edge), ...
+  std::string clock;
   std::string init;
 } t_latch_nfo;
 

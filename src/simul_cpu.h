@@ -40,12 +40,20 @@ using namespace std;
 #include "read.h"
 #include "analyze.h"
 
+// state of the clock domains
+typedef struct {
+  vector<uchar> fired; // per domain, whether its clock fired at the last posedge
+  vector<uchar> prev;  // for D domains, last value of the clock (2 if unknown)
+} t_clock_state;
+
 void simulInit_cpu(
   const vector<t_lut>&  luts,
   vector<t_bram>&      _brams,
+  const t_clocks&       clocks,
   const vector<int>&    step_starts,
   const vector<int>&    step_ends,
   const vector<int>&    ones,
+  t_clock_state&       _clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 
@@ -56,14 +64,17 @@ void simulCycle_cpu(
   const vector<int>&    step_starts,
   const vector<int>&    step_ends,
   const vector<int>&    fanout,
+  const t_clock_state&  clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 
 void simulPosEdge_cpu(
   const vector<t_lut>&  luts,
+  const t_clocks&       clocks,
   const vector<uchar>&  depths,
   int                   numdepths,
   const vector<int>&    fanout,
+  t_clock_state&       _clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 
@@ -73,8 +84,8 @@ void simulPrintOutput_cpu(
 
 
 void simulSetSignal_cpu(
-  int                      sig, 
-  bool                     v, 
+  int                      sig,
+  bool                     v,
   const vector<uchar>&     depths,
   int                      numdepths,
   const vector<int>&       fanout,

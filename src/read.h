@@ -35,6 +35,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <vector>
 #include <string>
+#include <map>
 
 #include "uintX.h"
 
@@ -54,6 +55,7 @@ typedef struct s_lut {
   unsigned short cfg;
   int            inputs[4];
   bool           external; // TODO: try to move this out of t_lut, only used between read and analyze
+  int            clock;    // clock domain of the Q output (see t_clocks)
 } t_lut;
 #pragma pack(pop)
 
@@ -66,9 +68,29 @@ typedef struct s_bram {
    std::vector<int> wr_addr;
    std::vector<int> wr_data;
    std::vector<int> wr_en;
-   // int              rd_clock;
-   // int              wr_clock;
+   int              rd_clock = 0; // clock domains (see t_clocks)
+   int              wr_clock = 0;
 } t_bram;
+
+// struct holding a clock domain
+// - domain 0 is the main clock, one simulation step is one posedge of the main clock
+// - a Q-domain is clocked by the Q output of a latch: it fires at a step
+//   where its source domain fires and the latch Q rises (falls if inverted)
+// - a D-domain is clocked by a combinational signal: it fires at a
+//   step where the signal is seen rising since the previous step (one step late)
+typedef struct s_clock {
+  std::string name;           // clock signal name
+  int         src = -1;       // clock signal index (main clock is -1)
+  int         src_domain = 0; // domain of the clock latch (Q domain)
+  bool        inverted = false;
+  bool        q_domain = true;
+} t_clock;
+
+// struct holding the clock domains of a design
+typedef struct s_clocks {
+  std::vector<t_clock>       domains; // 0 is the main clock, each domain comes after its source domain
+  std::map<std::string, int> aliases; // signals that are copies of a clock
+} t_clocks;
 
 void readDesign(
   const char                                *path,
@@ -76,4 +98,5 @@ void readDesign(
   std::vector<t_bram>&                      _brams,
   std::vector<std::pair<std::string,int> >& _outbits,
   std::vector<int>&                         _ones,
-  std::map<std::string, int>&               _indices);
+  std::map<std::string, int>&               _indices,
+  t_clocks&                                 _clocks);

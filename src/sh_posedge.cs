@@ -35,15 +35,22 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 layout(local_size_x = 128, local_size_y = 1) in;
 
-coherent layout(std430, binding = 2) buffer Buf2 { uint outputs[]; };
+coherent layout(std430, binding = 2) buffer Buf2 { uint outputs[];     };
+readonly layout(std430, binding = 6) buffer Buf6 { uint clock_lut[];   };
+coherent layout(std430, binding = 8) buffer Buf8 { uint clock_state[]; };
 
 uniform uint num;
+uniform uint force_all_domains; // force all domains to fire (init)
 
 void main()
 {
   if (gl_GlobalInvocationID.x < num)
   {
     uint lut_id = gl_GlobalInvocationID.x;
+    if (force_all_domains == 0u && clock_state[clock_lut[lut_id] << 1u] == 0u) {
+      // do not update since neither forced nor clock domain fired
+      return; // skip
+    }
     // update Q output from D, but only if their values differ.
     uint outv = outputs[lut_id];
     if ((outv & 1) != ((outv>>1)&1)) {

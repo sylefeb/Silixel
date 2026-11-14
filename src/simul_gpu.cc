@@ -57,6 +57,7 @@ AutoBindShader::sh_simul      g_ShSimul;   // simulates a sub-cycle step
 AutoBindShader::sh_posedge    g_ShPosEdge; // simulates posedge
 AutoBindShader::sh_outports   g_ShOutPorts;// fills output ports
 AutoBindShader::sh_init       g_ShInit;    // init LUTs with ones
+AutoBindShader::sh_clocks     g_ShClocks;  // determines which clock domains fire
 
 // --------------------------------------------------------------
 
@@ -71,17 +72,23 @@ GLBuffer g_LUTs_Outputs;     // uint,  one per LUT, bit 0 (D) bit 1 (Q) bit 2 (d
 GLBuffer g_GPU_OutPortsLocs; // uint,  per outport
 GLBuffer g_GPU_OutPortsVals; // uint,  per outport * CYCLE_BUFFER_LEN (NOTE: total overkill, could be one bit)
 GLBuffer g_GPU_OutInits;     // uint, one per output to initialize
+GLBuffer g_LUTs_Clock;       // uint,  one per LUT, clock domain
+GLBuffer g_Clocks;           // ivec4, one per clock domain (src, src_domain, inverted, q_domain)
+GLBuffer g_ClockState;       // uint,  two per clock domain (fired, previous value)
+
+int      g_NumClocks = 1;
 
 // --------------------------------------------------------------
 const int G = 128;
 // --------------------------------------------------------------
 
-void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones)
+void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones,const t_clocks& clocks)
 {
   g_ShSimul.init();
   g_ShPosEdge.init();
   g_ShOutPorts.init();
   g_ShInit.init();
+  g_ShClocks.init();
 
   int n_luts = (int)luts.size();
   n_luts += ( (n_luts & (G - 1)) ? (G - (n_luts & (G - 1))) : 0 );
@@ -90,7 +97,11 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones)
   g_LUTs_Outputs.init( n_luts       * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
   g_GPU_OutPortsVals.init((int)g_OutPorts.size() * sizeof(uint) * CYCLE_BUFFER_LEN, GL_SHADER_STORAGE_BUFFER);
   g_GPU_OutPortsLocs.init((int)g_OutPorts.size() * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
-  g_GPU_OutInits.init((int)ones.size() * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
+  g_GPU_OutInits.init(max(1, (int)ones.size()) * sizeof(uint), GL_SHADER_STORAGE_BUFFER); // mapped below, cannot be empty
+  g_NumClocks = (int)clocks.domains.size();
+  g_LUTs_Clock .init( n_luts                * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
+  g_Clocks     .init((g_NumClocks << 2)     * sizeof(int),  GL_SHADER_STORAGE_BUFFER);
+  g_ClockState .init((g_NumClocks << 1)     * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
 
   // we initialize all outputs to zero
   {
@@ -119,6 +130,42 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones)
       ForIndex(i, 4) {
         ptr[(l<<2)+i] = max(0,(int)luts[l].inputs[i]);
       }
+    }
+    glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
+  }
+  // -> clock domain of each LUT
+  {
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_LUTs_Clock.glId());
+    int *ptr = (int*)glMapBufferARB(GL_SHADER_STORAGE_BUFFER, GL_WRITE_ONLY);
+    memset(ptr, 0x00, g_LUTs_Clock.size());
+    ForIndex(l, (int)luts.size()) {
+      ptr[l] = luts[l].clock;
+    }
+    glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
+  }
+  // -> clock domains
+  {
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_Clocks.glId());
+    int *ptr = (int*)glMapBufferARB(GL_SHADER_STORAGE_BUFFER, GL_WRITE_ONLY);
+    ForIndex(d, g_NumClocks) {
+      const auto& c = clocks.domains[d];
+      ptr[(d << 2) + 0] = max(0, c.src);
+      ptr[(d << 2) + 1] = c.src_domain;
+      ptr[(d << 2) + 2] = c.inverted ? 1 : 0;
+      ptr[(d << 2) + 3] = c.q_domain ? 1 : 0;
+    }
+    glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
+  }
+  // -> clock state: only the main clock has fired, previous values unknown
+  {
+    glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_ClockState.glId());
+    int *ptr = (int*)glMapBufferARB(GL_SHADER_STORAGE_BUFFER, GL_WRITE_ONLY);
+    ForIndex(d, g_NumClocks) {
+      ptr[(d << 1) + 0] = d == 0 ? 1 : 0;
+      ptr[(d << 1) + 1] = 2;
     }
     glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
     glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
@@ -158,6 +205,9 @@ void simulBegin_gpu(
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, g_GPU_OutPortsLocs.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, g_GPU_OutPortsVals.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, g_GPU_OutInits.glId());
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, g_LUTs_Clock.glId());
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, g_Clocks.glId());
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, g_ClockState.glId());
   // init cells
   g_ShInit.begin();
   g_ShInit.run(v3i((int)ones.size(),1,1));
@@ -174,6 +224,7 @@ void simulBegin_gpu(
     g_ShPosEdge.begin();
     n = (int)luts.size();
     g_ShPosEdge.num.set((uint)n);
+    g_ShPosEdge.force_all_domains.set((uint)1);
     g_ShPosEdge.run(v3i((n / G) + ((n & (G - 1)) ? 1 : 0), 1, 1));
     g_ShPosEdge.end();
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
@@ -208,10 +259,18 @@ void simulCycle_gpu(
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   }
   g_ShSimul.end();
+  // determine which clock domains fire
+  g_ShClocks.begin();
+  g_ShClocks.num_clocks.set((uint)g_NumClocks);
+  g_ShClocks.run(v3i(1, 1, 1)); // not efficient, keep on CPU?
+                            // GPU: pros, no memory xfer; cons, single thread!!!
+  g_ShClocks.end();
+  glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   // simulate positive clock edge
   g_ShPosEdge.begin();
   int n = (int)luts.size();
   g_ShPosEdge.num.set((uint)n);
+  g_ShPosEdge.force_all_domains.set((uint)0);
   g_ShPosEdge.run(v3i((n / G) + ((n & (G - 1)) ? 1 : 0), 1, 1));
   g_ShPosEdge.end();
   // sync required to ensure further reads see the update
@@ -225,6 +284,9 @@ void simulCycle_gpu(
 
 void simulEnd_gpu()
 {
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, 0);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
@@ -262,6 +324,18 @@ bool simulReadback_gpu()
 
 /* -------------------------------------------------------- */
 
+// reads back the outputs (D/Q bits) of the first num LUTs
+void simulReadOutputs_gpu(int num, vector<uint>& _outputs)
+{
+  glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  _outputs.resize(num);
+  glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_LUTs_Outputs.glId());
+  glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, num * sizeof(uint), _outputs.data());
+  glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
+}
+
+/* -------------------------------------------------------- */
+
 void simulPrintOutput_gpu(const vector<pair<string, int> >& outbits)
 {
   // display result (assumes readback done)
@@ -285,6 +359,9 @@ void simulTerminate_gpu()
   g_GPU_OutPortsLocs.terminate();
   g_GPU_OutPortsVals.terminate();
   g_GPU_OutInits.terminate();
+  g_LUTs_Clock.terminate();
+  g_Clocks.terminate();
+  g_ClockState.terminate();
 }
 
 // --------------------------------------------------------------

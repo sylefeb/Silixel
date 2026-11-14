@@ -62,14 +62,49 @@ using namespace std;
   instantiate gates to implement the flip-flops (since we only simulate
   gates). These gates are passthrough, and only their Q output is used,
   see tag [extra gates] in comments below.
+
+  Each latch belongs to a clock domain (see t_clocks). Clock signals are
+  followed through buffers and inverters to their source: a primary input
+  (main clock), the Q output of a latch (Q domain) or any other signal
+  (D domain).
 */
+
+// follows buffers and inverters back to the source of a clock signal
+static string resolveClockSignal(
+  const t_blif&           blif,
+  const map<string, v2i>& output2src,
+  string                  s,
+  bool&                  _inverted)
+{
+  _inverted = false;
+  while (true) {
+    auto S = output2src.find(s);
+    if (S == output2src.end() || S->second[0] != 0) {
+      break; // not a gate
+    }
+    const auto& g = blif.gates[S->second[1]];
+    if (g.inputs.size() != 1) {
+      break;
+    }
+    ushort cfg = lut_config(g.config_strings) & 3;
+    if (cfg == 1) {
+      _inverted = !_inverted; // inverter
+    } else if (cfg != 2) {
+      break;                  // constant
+    }
+    s = g.inputs[0];
+  }
+  return s;
+}
+
 void buildSimulData(
   t_blif&                     _blif,    // might change (adding extra LUTs)
   vector<t_lut>&              _luts,    // output vector of LUTs (see header)
   vector<t_bram>&             _brams,   // output vector of BRAMs
   vector<pair<string, int> >& _outbits, // output bit indices
   vector<int>&                _ones,    // which output bit start as '1'
-  map<string, int>&           _indices) // signal to LUT map
+  map<string, int>&           _indices, // signal to LUT map
+  t_clocks&                   _clocks)  // clock domains
 {
   // gather output names and their source gate/latch
   map<string, v2i> output2src;
@@ -97,7 +132,7 @@ void buildSimulData(
   ForArray(_blif.inputs, i) {
     output2src[_blif.inputs[i]] = v2i(3, i);
   }
-  // number all outputs  
+  // number all outputs
   // prepare to create luts
   // -> find register outputs that depend on other registers
   for (const auto& o : output2src) {
@@ -119,8 +154,115 @@ void buildSimulData(
       }
     }
   }
+  // clock domains
+  // -> main clock: primary inputs clocking latches
+  set<string> main_clocks;
+  for (const auto& l : _blif.latches) {
+    bool inv;
+    string base = resolveClockSignal(_blif, output2src, l.clock, inv);
+    auto S = output2src.find(base);
+    if (S != output2src.end() && S->second[0] == 3) {
+      main_clocks.insert(base);
+    }
+  }
+  if (main_clocks.empty() && output2src.count("clock")) {
+    main_clocks.insert("clock");
+  }
+  if (main_clocks.size() > 1) {
+    fprintf(stderr, "<warning> several input clocks, all simulated as the main clock\n");
+  }
+  _clocks.domains.clear();
+  _clocks.aliases.clear();
+  _clocks.domains.push_back(t_clock());
+  _clocks.domains[0].name = main_clocks.empty() ? "clock" : *main_clocks.begin();
+  // -> domain of a clock signal, created if new
+  map<pair<string, bool>, int> domain_ids;
+  // --- lambda
+  auto domainOf = [&](string clock, bool inverted) -> int {
+    bool inv;
+    string base = resolveClockSignal(_blif, output2src, clock, inv);
+    inv = inv ^ inverted;
+    if (main_clocks.count(base)) {
+      if (inv) {
+        fprintf(stderr, "<warning> falling edge of '%s' simulated as rising edge\n", base.c_str());
+      }
+      return 0;
+    }
+    auto D = domain_ids.find(make_pair(base, inv));
+    if (D != domain_ids.end()) {
+      return D->second;
+    }
+    auto S = output2src.find(base);
+    if (S == output2src.end()) {
+      fprintf(stderr, "<warning> unknown clock '%s', simulated as the main clock\n", base.c_str());
+      return 0;
+    }
+    t_clock c;
+    c.name     = base;
+    c.inverted = inv;
+    c.q_domain = (S->second[0] == 1); // Q of a latch
+    if (!c.q_domain) {
+      fprintf(stderr, "<warning> clock '%s' is not a register output, its edges are seen one cycle late\n", base.c_str());
+    }
+    int d = (int)_clocks.domains.size();
+    _clocks.domains.push_back(c);
+    domain_ids[make_pair(base, inv)] = d;
+    return d;
+  };
+  // --- lambda end
+  // -> domain of each latch
+  vector<int> latch_domains;
+  for (const auto& l : _blif.latches) {
+    if (l.type != "re" && l.type != "fe") {
+      fprintf(stderr, "<error> latch '%s' of type '%s' is not supported (only re, fe)\n",
+        l.output.c_str(), l.type.c_str());
+      exit(-1);
+    }
+    latch_domains.push_back(domainOf(l.clock, l.type == "fe"));
+  }
+  // -> domain of each BRAM port (main clock if not clocked by a signal)
+  vector<v2i> bram_domains;
+  for (const auto& b : _blif.brams) {
+    v2i bd(0, 0);
+    ForIndex(p, 2) {
+      auto C = b.bindings.find(p == 0 ? "RD_CLK" : "WR_CLK");
+      if (C == b.bindings.end()) {
+        continue;
+      }
+      bool inv;
+      string base = resolveClockSignal(_blif, output2src, C->second, inv);
+      auto S = output2src.find(base);
+      if (S == output2src.end()) {
+        continue;
+      }
+      if (S->second[0] == 0 && _blif.gates[S->second[1]].inputs.empty()) {
+        continue; // constant
+      }
+      bd[p] = domainOf(C->second, false);
+    }
+    bram_domains.push_back(bd);
+  }
+  // -> signals copying a clock (main clock copies are not simulated)
+  set<string> main_copies;
+  for (const auto& o : output2src) {
+    if (o.second[0] == 1) continue;
+    bool inv;
+    string base = resolveClockSignal(_blif, output2src, o.first, inv);
+    if (main_clocks.count(base)) {
+      main_copies.insert(o.first);
+      if (!inv) {
+        _clocks.aliases[o.first] = 0;
+      }
+    } else if (!inv) {
+      auto D = domain_ids.find(make_pair(base, false));
+      if (D != domain_ids.end()) {
+        _clocks.aliases[o.first] = D->second;
+      }
+    }
+  }
   // -> create one LUT per latch
   vector<int> lut_gates;
+  vector<int> lut_domains;
   for (const auto& o : output2src) {
     if (o.second[0] == 1) { // latch
       // find input type
@@ -134,32 +276,34 @@ void buildSimulData(
       _indices[o.first]  = (((int)lut_gates.size()) << 1) + 1;
       // gate that corresponds to the lut
       lut_gates.push_back(I->second[1]);
+      lut_domains.push_back(latch_domains[o.second[1]]);
     }
   }
   // -> create one LUT per comb output
   for (const auto& o : output2src) {
     if (o.second[0] != 1) { // not latch
-      // ignore clock
-      if (o.first == "clock") {
-        continue;
-      }
       // check if the output is already assigned
       if (_indices.count(o.first)) {
         continue;
       }
-      // check that it does not use clock // NOTE: investigate
-      bool skip = false;
-      for (auto i : _blif.gates[o.second[1]].inputs) {
-        if (i == "clock") {
-          skip = true;
-          break;
+      // main clock and its copies are not simulated
+      if (main_copies.count(o.first)) {
+        continue;
+      }
+      if (o.second[0] == 0) {
+        bool uses_clock = false;
+        for (const auto& i : _blif.gates[o.second[1]].inputs) {
+          uses_clock = uses_clock || main_copies.count(i);
+        }
+        if (uses_clock) {
+          fprintf(stderr, "<warning> '%s' depends on the main clock, not simulated\n", o.first.c_str());
+          continue;
         }
       }
-      if (skip) continue;
       /// create LUT for the D output
       // store index
       _indices[o.first] = (((int)lut_gates.size()) << 1);
-      if (o.second[0] == 0) {        
+      if (o.second[0] == 0) {
         lut_gates.push_back(o.second[1]); // gate that corresponds to the lut
       } else if (o.second[0] == 2) {
         lut_gates.push_back(-1); // external lut
@@ -168,13 +312,17 @@ void buildSimulData(
       } else {
         fprintf(stderr, "<error> unexpected\n");
       }
+      lut_domains.push_back(0);
     }
   }
   // -> connect BRAMs to design
-  for (const auto &b : _blif.brams) {
+  ForArray(_blif.brams, bi) {
+    const auto& b = _blif.brams[bi];
     _brams.push_back(t_bram());
-    _brams.back().name = b.name;
-    _brams.back().data = b.data;
+    _brams.back().name     = b.name;
+    _brams.back().data     = b.data;
+    _brams.back().rd_clock = bram_domains[bi][0];
+    _brams.back().wr_clock = bram_domains[bi][1];
     // -> list what to connect
     vector< tuple<string, uint, vector<int>* > > ports_width;
     ports_width.push_back(make_tuple("RD_ADDR", b.addr_width, &_brams.back().rd_addr));
@@ -203,11 +351,13 @@ void buildSimulData(
     }
   }
   // -> instantiate LUTs
-  for (auto g : lut_gates) {
+  ForArray(lut_gates, lg) {
+    int g = lut_gates[lg];
     _luts.push_back(t_lut());
     ForIndex(i, 4) {
       _luts.back().inputs[i] = -1;
     }
+    _luts.back().clock = lut_domains[lg];
     if (g == -1) {
       _luts.back().cfg = 0;
       _luts.back().external = true; // TODO FIXME: merge with above!!!
@@ -243,6 +393,77 @@ void buildSimulData(
     }
   }
 
+  // finalize clock domains
+  // -> source signals
+  map<string, int> latch_of_output;
+  ForArray(_blif.latches, l) {
+    latch_of_output[_blif.latches[l].output] = l;
+  }
+  for (int d = 1; d < (int)_clocks.domains.size(); ++d) {
+    auto& c = _clocks.domains[d];
+    auto I = _indices.find(c.name);
+    if (I == _indices.end()) {
+      fprintf(stderr, "<error> clock '%s' is not simulated\n", c.name.c_str());
+      exit(-1);
+    }
+    c.src = I->second;
+    if (c.q_domain) {
+      c.src_domain = latch_domains[latch_of_output.at(c.name)];
+    }
+    if (!c.inverted) {
+      _clocks.aliases[c.name] = d;
+    }
+  }
+  // -> order domains after their source domain
+  vector<int> order(1, 0);
+  vector<int> new_index(_clocks.domains.size(), -1);
+  new_index[0] = 0;
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (int d = 1; d < (int)_clocks.domains.size(); ++d) {
+      if (new_index[d] < 0 && new_index[_clocks.domains[d].src_domain] >= 0) {
+        new_index[d] = (int)order.size();
+        order.push_back(d);
+        progress = true;
+      }
+    }
+  }
+  if (order.size() != _clocks.domains.size()) {
+    fprintf(stderr, "<error> clock loop, a clock depends on itself\n");
+    exit(-1);
+  }
+  vector<t_clock> domains;
+  for (int d : order) {
+    domains.push_back(_clocks.domains[d]);
+    domains.back().src_domain = new_index[domains.back().src_domain];
+  }
+  _clocks.domains = domains;
+  for (auto& l : _luts) {
+    l.clock = new_index[l.clock];
+  }
+  for (auto& b : _brams) {
+    b.rd_clock = new_index[b.rd_clock];
+    b.wr_clock = new_index[b.wr_clock];
+  }
+  for (auto& a : _clocks.aliases) {
+    a.second = new_index[a.second];
+  }
+  // -> report
+  vector<int> num_regs(_clocks.domains.size(), 0);
+  for (int d : latch_domains) {
+    ++num_regs[new_index[d]];
+  }
+  fprintf(stderr, "clock domains:\n");
+  ForArray(_clocks.domains, d) {
+    const auto& c = _clocks.domains[d];
+    fprintf(stderr, "  %d: %s%s, %d registers", (int)d, c.inverted ? "~" : "", c.name.c_str(), num_regs[d]);
+    if (d > 0) {
+      fprintf(stderr, ", %s from domain %d", c.q_domain ? "register" : "combinational", c.src_domain);
+    }
+    fprintf(stderr, "\n");
+  }
+
   /// DEBUG
 #if 0
   map<int, string> reverse_indices;
@@ -270,13 +491,14 @@ void readDesign(
   vector<t_bram>&             _brams,
   vector<pair<string, int> >& _outbits,
   vector<int>&                _ones,
-  map<string, int>&           _indices)
+  map<string, int>&           _indices,
+  t_clocks&                   _clocks)
 {
   t_blif blif;
   // parse the blif file
   parse(path, blif);
   // build the design datastructure
-  buildSimulData(blif, _luts, _brams, _outbits, _ones, _indices);
+  buildSimulData(blif, _luts, _brams, _outbits, _ones, _indices, _clocks);
 }
 
 // -----------------------------------------------------------------------------

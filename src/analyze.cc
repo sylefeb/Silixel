@@ -101,6 +101,7 @@ void analyze(
   vector<pair<string, int> >& _outbits,
   map<string,int>&  _indices,
   vector<int>&      _ones,
+  t_clocks&         _clocks,
   vector<int>&      _step_starts,
   vector<int>&      _step_ends,
   vector<uchar>&    _depths)
@@ -139,15 +140,6 @@ void analyze(
   set<int> with_init;
   for (auto one : _ones) {
     with_init.insert(one);
-  }
-  // promote 0-depth cells with init to 1-depth (non const)
-  for (int l = 0; l < _luts.size(); ++l) {
-    if (source[l].first == 0) {
-      if (with_init.count((l << 1) + 0) || with_init.count((l << 1) + 1)) {
-        source[l].first = 1;
-        break;
-      }
-    }
   }
   // convert d-depth cells using only 0-depth const cells as 0-depth (const)
   for (int depth = 1; depth <= max_depth; depth++) {
@@ -210,6 +202,7 @@ void analyze(
   for (int o=0;o<reorder.size();++o) {
     reorder[o]                    = source[o].second;
     inv_reorder[source[o].second] = o;
+    sl_assert(_depths[o] <= 255); // depth is uchar
     _depths[o]                    = source[o].first;
     if (source[o].first < std::numeric_limits<int>::max()) {
       _step_starts[source[o].first] = min(_step_starts[source[o].first],o);
@@ -218,7 +211,7 @@ void analyze(
   }
   // reorder the LUTs
   vector<t_lut>  init_luts = _luts;
-  reorderLUTs(init_luts, reorder, inv_reorder, _luts, _brams, _outbits, _indices, _ones);
+  reorderLUTs(init_luts, reorder, inv_reorder, _luts, _brams, _outbits, _indices, _ones, _clocks);
 #if 0
   // print report
   fprintf(stderr,"analysis done\n");
@@ -242,7 +235,8 @@ void reorderLUTs(
   vector<t_bram>&            _brams,
   vector<pair<string,int> >& _outbits,
   map<string, int>&          _indices,
-  vector<int>&               _ones)
+  vector<int>&               _ones,
+  t_clocks&                  _clocks)
 {
   /// apply the reordering
   // -> luts
@@ -252,6 +246,7 @@ void reorderLUTs(
     // NOTE: each individual field of t_lut has to be copied over!
     _luts[o].cfg      = init_luts[l].cfg;
     _luts[o].external = init_luts[l].external;
+    _luts[o].clock    = init_luts[l].clock;
     for (int i = 0; i < 4 ; ++i) {
       if (init_luts[l].inputs[i] > -1) {
         int reg = init_luts[l].inputs[i] &1;
@@ -295,6 +290,12 @@ void reorderLUTs(
     int reg  = _ones[b] & 1;
     int src  = _ones[b] >> 1;
     _ones[b] = (inv_reorder[src] << 1) | reg;
+  }
+  // -> clock sources
+  for (auto& c : _clocks.domains) {
+    if (c.src > -1) {
+      c.src = (inv_reorder[c.src >> 1] << 1) | (c.src & 1);
+    }
   }
 }
 

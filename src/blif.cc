@@ -158,7 +158,9 @@ void parse(const char *fname, t_blif& _blif)
         sl_assert(nfos.size() == 5);
         _blif.latches.back().input  = nfos[0];
         _blif.latches.back().output = nfos[1];
-        _blif.latches.back().init = nfos[4];
+        _blif.latches.back().type   = nfos[2];
+        _blif.latches.back().clock  = nfos[3];
+        _blif.latches.back().init   = nfos[4];
       } else if (type == ".subckt") {
         in_subckt = true;
         in_bram = false;
