@@ -189,23 +189,6 @@ void simulBRAMS_cpu(
       uint bit     = ((_outputs[lut] >> q_else_d) & 1) ? 1 : 0;
       wr_addr      = wr_addr | (bit << i);
     }
-    // DEBUG
-    uint32_t dbg_rdata = 0;
-    uint32_t dbg_wdata = 0;
-    uint32_t dbg_wen   = 0;
-    for (int i=0;i < bram.rd_data.size();++i) {
-      int  o    = bram.data.bitsize() - (int)(rd_addr * bram.rd_data.size());
-      bool bitr = bram.data.get(o - 1 - i);
-      dbg_rdata = dbg_rdata | ((bitr?1:0) << i);
-      if (!bram.wr_data.empty()) {
-        int  bw    = bram.wr_data[i];
-        uint bit_w = (_outputs[bw >> 1] >> (bw & 1)) & 1;
-        dbg_wdata  = dbg_wdata | ((bit_w?1:0) << i);
-        int  be    = bram.wr_en[i];
-        uint bit_e = (_outputs[be >> 1] >> (be & 1)) & 1;
-        dbg_wen    = dbg_wen | ((bit_e?1:0) << i);
-      }
-    }
     // fetch and set rd_data
     for (int i=0;rd_fired && i < bram.rd_data.size();++i) {
       int  o        = bram.data.bitsize() - (int)(rd_addr * bram.rd_data.size());
@@ -235,8 +218,6 @@ void simulBRAMS_cpu(
         }
       }
     }
-    // report
-    // fprintf(stderr, "- bram %s @%08x = %08x w:@%08x=%08x(%08x)\n", bram.name.c_str(), rd_addr, dbg_rdata, wr_addr, dbg_wdata, dbg_wen);
   }
 }
 
@@ -328,6 +309,20 @@ void simulCycle_cpu(
 {
   // BRAMs
   simulBRAMS_cpu(_brams, depths, (int)step_starts.size(), fanout, clock_state, _computelists, _outputs);
+  // LUTs
+  simulLUTs_cpu(luts, depths, step_starts, fanout, _computelists, _outputs);
+}
+
+// -----------------------------------------------------------------------------
+
+void simulLUTs_cpu(
+  const vector<t_lut>&   luts,
+  const vector<uchar>&   depths,
+  const vector<int>&     step_starts,
+  const vector<int>&     fanout,
+  vector<int>&          _computelists,
+  vector<uchar>&        _outputs)
+{
   // process LUTs
   for (int depth = 0; depth < step_starts.size(); ++depth) {
     int cls = _computelists[depth];

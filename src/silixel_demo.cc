@@ -431,6 +431,7 @@ int main(int argc, char **argv)
 
     /// load up design
     vector<pair<string,int> > outbits;
+    // (the main clock stays at 1: outputs only show the first half of the cycle)
     readDesign(blif_path.c_str(), g_luts, g_brams, outbits, g_ones, g_indices, g_clocks);
     
     if (!g_brams.empty()) {

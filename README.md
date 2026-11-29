@@ -38,7 +38,7 @@ Let's now briefly look at an overview of the source code, and then take a closer
 To give you a rough outline of the source code:
 - Step 1 is covered in the [synth.yosys](synth/synth.yosys) script and [synth.sh](synth.sh).
 - Step 2 is covered in [blif.cc](src/blif.cc) and [read.cc](src/read.cc)
-- Step 3 is covered in [simul_cpu.cc](src/simul_cpu.cc) (CPU) and [simul_gpu.cc](src/simul_gpu.cc) (GPU), both being called from the main app [silixel.cc](src/silixel.cc). In terms of GPU the two important compute shaders are [sh_simul.cs](src/sh_simul.cs) and [sh_posedge.cs](src/sh_posedge.cs). A second application does only CPU simulation (see [silixel_cpu.cc](src/silixel_cpu.cc)). It is very simple so that can be a good starting point.
+- Step 3 is covered in [simul_cpu.cc](src/simul_cpu.cc) (CPU) and [simul_gpu.cc](src/simul_gpu.cc) (GPU), both being called from the main app [silixel.cc](src/silixel.cc). In terms of GPU the two important compute shaders are [sh_simul.cs](src/sh_simul.cs) and [sh_posedge.cs](src/sh_posedge.cs). A second application does only CPU simulation (see [silixel_trace.cc](src/silixel_trace.cc)). It is very simple so that can be a good starting point.
 
 ## A closer look and some improvements
 
@@ -164,13 +164,20 @@ From a command line in the repo root, run:
 This synthesizes a design ([silice_vga_test.v](designs/silice_vga_test.v)) and
 generates the output in [`build`](./build). There are several designs, see [`designs`](./designs/).
 
-After running `./build/src/silixel` you should see this:
+After running `./build/src/silixel_demo` you should see this:
 
 <p align="center"><img src="silice_vga_test.gif" width="50%"></p>
 
 Time to experiment, the source code is yours to hack!
 Please let me know what you thought, and feel free to [reach out on Mastodon](https://mastodon.online/@sylefeb).
 
-## Limitations
+## Silice simulation
 
-- Single clock domain
+The directory in `src/silice_viewer` contains a tool using Silixel to simulate
+Silice designs. It is quite advanced and supports simulating many peripherals.
+You can get more details in its [README.md](src/silice_viewer/README.md).
+
+Unfortunately, for lack of time I had to resort on LLM assistance to write this
+tool. This is mostly contained in `src/silice_viewer/` and `src/silixel_silice.cc`. All of this strictly adheres to my [LLM policy](LLM.md).
+
+The core of Silixel is written by hand with great care, including this README. Any LLM assistance (there was some for multiple clock domains) has been thoroughly reviewed, curated and rewritten for clarity.

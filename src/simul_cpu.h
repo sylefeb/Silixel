@@ -68,6 +68,15 @@ void simulCycle_cpu(
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 
+// settles the LUTs in the compute lists (simulCycle_cpu without the BRAMs)
+void simulLUTs_cpu(
+  const vector<t_lut>&  luts,
+  const vector<uchar>&  depths,
+  const vector<int>&    step_starts,
+  const vector<int>&    fanout,
+  vector<int>&         _computelists,
+  vector<uchar>&       _outputs);
+
 void simulPosEdge_cpu(
   const vector<t_lut>&  luts,
   const t_clocks&       clocks,

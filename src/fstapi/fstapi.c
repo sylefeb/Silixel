@@ -73,6 +73,14 @@ typedef int64_t fst_off_t;
 typedef off_t fst_off_t;
 #endif
 
+#if defined(__wasi__)
+/* no getpid() on WASI: it only makes the reader temporary file names unique,
+ * which also contain the address of the reader context */
+#define fstGetPid() 0
+#else
+#define fstGetPid() getpid()
+#endif
+
 /* should be more than enough for fstWriterSetSourceStem() */
 #define FST_PATH_HASHMASK ((1UL << 16) - 1)
 typedef const void *Pcvoid_t;
@@ -3969,7 +3977,7 @@ static int fstReaderRecreateHierFile(struct fstReaderContext *xc)
             htyp = xc->contains_hier_section_lz4duo ? FST_BL_HIER_LZ4DUO : FST_BL_HIER_LZ4;
         }
 
-        snprintf(fnam, fnam_len, "%s.hier_%d_%p", xc->filename, getpid(), (void *)xc);
+        snprintf(fnam, fnam_len, "%s.hier_%d_%p", xc->filename, fstGetPid(), (void *)xc);
         fstReaderFseeko(xc, xc->f, xc->hier_pos, SEEK_SET);
         uclen = fstReaderUint64(xc->f);
 #ifndef __MINGW32__
@@ -4706,7 +4714,7 @@ int fstReaderInit(struct fstReaderContext *xc)
         hf_len = flen + 16 + 32 + 1;
         hf = (char *)calloc(1, hf_len);
 
-        snprintf(hf, hf_len, "%s.upk_%d_%p", xc->filename, getpid(), (void *)xc);
+        snprintf(hf, hf_len, "%s.upk_%d_%p", xc->filename, fstGetPid(), (void *)xc);
         fcomp = fopen(hf, "w+b");
         if (!fcomp) {
             fcomp = tmpfile_open(&xc->f_nam);

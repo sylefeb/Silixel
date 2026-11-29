@@ -33,25 +33,33 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 class uintX
 {
 private:
   std::vector<uint32_t> m_bits;
+  uint32_t              m_size = 0; // number of bits
 public:
   uintX() {}
-  void set(uint b, bool v) {
-    uint i = b >> 5;
-    if (i >= m_bits.size()) { m_bits.resize(i + 1, 0); }
+  explicit uintX(uint32_t size) { resize(size); }
+  // new bits are zeros
+  void resize(uint32_t size) {
+    m_bits.resize((size + 31) >> 5, 0);
+    if (size & 31) { m_bits.back() &= (uint32_t(1) << (size & 31)) - 1; }
+    m_size = size;
+  }
+  // bits out of range are ignored (set) or zeros (get)
+  void set(uint32_t b, bool v) {
+    if (b >= m_size) return;
+    uint32_t i = b >> 5;
     if (v) m_bits[i] |=  (uint32_t(1) << (b & 31));
     else   m_bits[i] &= ~(uint32_t(1) << (b & 31));
   }
-  bool get(uint b) {
-    uint i = b >> 5;
-    if (i >= m_bits.size()) return 0;
-    return 1 == ((m_bits[i] >> (b & 31)) & 1);
+  bool get(uint32_t b) const {
+    if (b >= m_size) return 0;
+    return 1 == ((m_bits[b >> 5] >> (b & 31)) & 1);
   }
-  uint bitsize() { return (uint)m_bits.size() * 32; }
+  uint32_t bitsize() const { return m_size; }
 };
-

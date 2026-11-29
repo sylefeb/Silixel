@@ -63,12 +63,18 @@ typedef struct {
   uintX data;
 } t_bram_nfo;
 
+// double data rate output (silixel_oddr, see synth/silixel_prims.v)
+typedef struct {
+  std::map<std::string,std::string> bindings; // C, D0, D1, Q
+} t_oddr_nfo;
+
 typedef struct {
   std::vector<std::string> inputs;
   std::vector<std::string> outputs;
   std::vector<t_latch_nfo> latches;
   std::vector<t_gate_nfo>  gates;
   std::vector<t_bram_nfo>  brams;
+  std::vector<t_oddr_nfo>  oddrs;
 } t_blif;
 
 /// Parses a blif file

@@ -1,4 +1,4 @@
-// @sylefeb, Silice specific support for silixel_cpu
+// @sylefeb, Silice specific support for silixel_trace
 /*
 BSD 3-Clause License
 
@@ -42,6 +42,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <iterator>
 #include <string>
 #include <sstream>
+#ifdef _MSC_VER
+#include <direct.h>
+#define getcwd _getcwd
+#else
+#include <unistd.h>
+#endif
 
 using namespace std;
 
@@ -93,16 +99,15 @@ string joinPath(const vector<string>& path, int from, int to, string sep)
   return str;
 }
 
-// lists the Silice .vio.log reports in the directory of the blif file
-void listSiliceReports(string blif_path, vector<string>& _paths)
+// finds the Silice .vio.log reports in the directory of the blif file, false if none
+bool findSiliceReports(string blif_path, vector<string>& _paths)
 {
   string dir = fileDir(blif_path);
   vector<string> files;
   try {
     LibSL::System::File::listFiles(dir.c_str(), files);
   } catch (...) {
-    fprintf(stderr, "<error> cannot list directory '%s' to find Silice reports\n", dir.c_str());
-    exit(1);
+    return false;
   }
   sort(files.begin(), files.end());
   const string ext = ".vio.log";
@@ -111,7 +116,14 @@ void listSiliceReports(string blif_path, vector<string>& _paths)
       _paths.push_back(dir + f);
     }
   }
-  if (_paths.empty()) {
+  return !_paths.empty();
+}
+
+// lists the Silice .vio.log reports in the directory of the blif file, exits if none
+void listSiliceReports(string blif_path, vector<string>& _paths)
+{
+  string dir = fileDir(blif_path);
+  if (!findSiliceReports(blif_path, _paths)) {
     fprintf(stderr, "<error> no Silice report (*.vio.log) found in '%s'\n", dir.c_str());
     fprintf(stderr, "        (in --silice mode they are expected next to the blif file)\n");
     exit(1);
@@ -137,6 +149,8 @@ void readSiliceReport(string path, t_silice_report& _report)
     unit.report = _report.file;
     int num = -1;
     if (!(hdr >> unit.name)) continue; // empty line
+    // units below the root are named M_<root unit>_<instance path>
+    unit.root = unit.name.compare(0, 2, "M_") != 0;
     if (!(hdr >> num) || num < 0) {
       fprintf(stderr, "<error> Silice report '%s', line %d: expected a unit name and a number of variables\n", path.c_str(), line_num);
       exit(1);
@@ -158,6 +172,10 @@ void readSiliceReport(string path, t_silice_report& _report)
       if ((ls >> vnames) && vnames != "#") {
         split(vnames, ',', var.vnames);
       }
+      if ((ls >> var.port) && var.port != "comb" && var.port != "reg") {
+        fprintf(stderr, "<warning> Silice report '%s', line %d: unknown output type '%s', ignored\n", path.c_str(), line_num, var.port.c_str());
+        var.port.clear();
+      }
       ++name_count[var.name];
       unit.vars.push_back(var);
     }
@@ -168,7 +186,7 @@ void readSiliceReport(string path, t_silice_report& _report)
     unit.module = unit.name;
     _report.units.push_back(unit);
   }
-  // Verilog module name of the root unit (__main), from the .alg.log report:
+  // Verilog module name of the root unit, from the .alg.log report:
   // the module listed there that is not one of the other units of the report
   string root_module;
   string alg_path = path.substr(0, path.size() - string(".vio.log").size()) + ".alg.log";
@@ -193,11 +211,11 @@ void readSiliceReport(string path, t_silice_report& _report)
     root_module = "M_" + _report.basename; // best guess
   }
   for (auto& unit : _report.units) {
-    if (unit.name == "__main") unit.module = root_module;
+    if (unit.root) unit.module = root_module;
   }
 }
 
-// A report describes a root unit (__main) and the units instantiated below it,
+// A report describes a root unit (e.g. main) and the units instantiated below it,
 // named M_<root unit>_<instance path joined by '_'>. This returns the candidate
 // (root unit, root scope) pairs for a unit given the scopes of the netlist.
 void siliceUnitCandidates(string unit, const set<string>& scopes, set<pair<string, string> >& _cands)
@@ -240,8 +258,9 @@ void locateSiliceReport(const t_silice_report& report, bool is_top, const set<st
   // (root unit, root scope) pairs consistent across all units below the root
   set<pair<string, string> > cands;
   bool has_sub_units = false;
+  string root_name;
   for (auto& unit : report.units) {
-    if (unit.name == "__main") continue;
+    if (unit.root) { root_name = unit.name; continue; }
     set<pair<string, string> > c;
     siliceUnitCandidates(unit.name, scopes, c);
     if (has_sub_units) {
@@ -260,6 +279,8 @@ void locateSiliceReport(const t_silice_report& report, bool is_top, const set<st
     for (auto& c : cands) root_units.insert(c.first);
     if (root_units.size() == 1) {
       root_unit = *root_units.begin();
+    } else if (root_units.count(root_name)) {
+      root_unit = root_name;
     } else if (root_units.count(report.basename)) {
       root_unit = report.basename;
     } else if (is_top && root_units.size() > 1) {
@@ -299,7 +320,7 @@ void locateSiliceReport(const t_silice_report& report, bool is_top, const set<st
   for (auto& root : roots) {
     for (auto& unit : report.units) {
       t_silice_unit u = unit;
-      if (unit.name == "__main") {
+      if (unit.root) {
         u.scope = root;
       } else {
         string prefix = root + ".";
@@ -421,6 +442,13 @@ string uniqueLabel(const t_silice_unit& unit, string label)
   return label;
 }
 
+// watch group of a label in a unit scope
+// (labels may contain '.', e.g. inst.var in the parent of inst)
+string groupId(string scope, string label)
+{
+  return scope + ":" + label;
+}
+
 // adds watches for the FSM state registers of the Silice units found in the netlist (q side)
 void addSiliceFsmWatches(vector<t_silice_unit>& _units, const map<string, t_silice_fsm_log>& logs,
   const map<string, int>& indices, vector<t_watch>& _watches)
@@ -446,12 +474,12 @@ void addSiliceFsmWatches(vector<t_silice_unit>& _units, const map<string, t_sili
           unit.scope.c_str(), width);
       }
       if (!found.empty()) {
-        fsm.group = unit.scope + "." + fsm.label;
+        fsm.group = groupId(unit.scope, fsm.label);
         for (auto& signal : found) {
-          auto& w = add_watch(signal, indices, _watches);
-          w.scope = unit.scope;
-          w.label = fsm.label;
-          w.group = fsm.group;
+          auto& w    = add_watch(signal, indices, _watches);
+          w.scope    = unit.scope;
+          w.label    = fsm.label;
+          w.group_id = fsm.group;
           w.fst_type = FST_VT_VCD_REG;
         }
       }
@@ -482,12 +510,12 @@ void addSiliceReset(vector<t_silice_unit>& _units, const map<string, int>& indic
     findSignalBits(unit.scope + ".reset", indices, found);
     if (!found.empty()) {
       unit.reset       = uniqueLabel(unit, "reset");
-      unit.reset_group = unit.scope + "." + unit.reset;
+      unit.reset_group = groupId(unit.scope, unit.reset);
       for (auto& signal : found) {
-        auto& w = add_watch(signal, indices, _watches);
-        w.scope = unit.scope;
-        w.label = unit.reset;
-        w.group = unit.reset_group;
+        auto& w    = add_watch(signal, indices, _watches);
+        w.scope    = unit.scope;
+        w.label    = unit.reset;
+        w.group_id = unit.reset_group;
         w.fst_type = FST_VT_VCD_WIRE;
       }
     }
@@ -500,20 +528,22 @@ void addSiliceWatches(vector<t_silice_unit>& _units, const map<string, int>& ind
   for (auto& unit : _units) {
     if (unit.scope.empty()) continue;
     for (auto& var : unit.vars) {
-      // use the d side of d/q pairs, fallback to other names if not in netlist
+      // use the d side of d/q pairs, or the q side for a registered output (its port),
+      // fallback to other names if not in netlist
+      string side = var.port == "reg" ? "_q_" : "_d_";
       vector<string> vnames = var.vnames;
       stable_sort(vnames.begin(), vnames.end(),
-        [](const string& a, const string& b) { return a.substr(0, 3) == "_d_" && b.substr(0, 3) != "_d_"; });
+        [&](const string& a, const string& b) { return a.substr(0, 3) == side && b.substr(0, 3) != side; });
       for (auto& vn : vnames) {
         vector<string> found;
         findSignalBits(unit.scope + "." + vn, indices, found);
         if (found.empty()) continue;
-        var.group = unit.scope + "." + var.label;
+        var.group = groupId(unit.scope, var.label);
         for (auto& signal : found) {
-          auto& w = add_watch(signal, indices, _watches);
-          w.scope = unit.scope;
-          w.label = var.label;
-          w.group = var.group;
+          auto& w    = add_watch(signal, indices, _watches);
+          w.scope    = unit.scope;
+          w.label    = var.label;
+          w.group_id = var.group;
           w.fst_type = var.usage == "ff" ? FST_VT_VCD_REG : FST_VT_VCD_WIRE;
         }
         break;
@@ -527,6 +557,10 @@ void addSiliceDesign(string blif_path, const vector<string>& reports, const map<
   const t_clocks& clocks, vector<t_silice_unit>& _units, vector<t_watch>& _watches)
 {
   loadSiliceReports(blif_path, reports, indices, _units);
+  // the root unit instanced by the Silice top module (__main) appears with its own name
+  for (auto& unit : _units) {
+    if (unit.root && unit.scope == "__main") renameFstRoot(unit.scope, unit.name);
+  }
   addSiliceClocks(_units, clocks);
   addSiliceReset(_units, indices, _watches);
   addSiliceWatches(_units, indices, _watches);
@@ -537,19 +571,19 @@ void addSiliceDesign(string blif_path, const vector<string>& reports, const map<
 }
 
 // declares the clock of each unit in the FST trace, as an alias of its domain
-void addSiliceFstClocks(fstWriterContext *fst, const vector<t_silice_unit>& units, const vector<fstHandle>& fst_domains)
+void addSiliceFstClocks(TraceOut& out, const vector<t_silice_unit>& units, const vector<fstHandle>& fst_domains)
 {
   for (auto& unit : units) {
     if (unit.clock_domain < 0) continue;
-    setFstScope(fst, unit.scope);
-    fstWriterCreateVar(fst, FST_VT_VCD_WIRE, FST_VD_IMPLICIT, 1, unit.clock.c_str(), fst_domains[unit.clock_domain]);
-    unsetFstScope(fst, unit.scope);
+    setFstScope(out, unit.scope);
+    out.createVar(fst_domains[unit.clock_domain], unit.clock, 1, FST_VT_VCD_WIRE);
+    unsetFstScope(out, unit.scope);
   }
 }
 
 // declares in the FST trace the source file of the units with a traced FSM,
 // and the source line of each traced FSM
-void addSiliceFstSources(fstWriterContext *fst, vector<t_silice_unit>& _units)
+void addSiliceFstSources(TraceOut& out, vector<t_silice_unit>& _units)
 {
   for (auto& unit : _units) {
     bool traced = false;
@@ -557,26 +591,26 @@ void addSiliceFstSources(fstWriterContext *fst, vector<t_silice_unit>& _units)
       traced = traced || !fsm.group.empty();
     }
     if (!traced) continue;
-    setFstScope(fst, unit.scope);
+    setFstScope(out, unit.scope);
     for (auto& fsm : unit.fsms) {
       if (fsm.group.empty()) continue;
-      fsm.fst_line = fstWriterCreateVar(fst, FST_VT_VCD_INTEGER, FST_VD_IMPLICIT, 32,
-                                        uniqueLabel(unit, "line" + to_string(fsm.id)).c_str(), NULL);
+      fsm.line_label = uniqueLabel(unit, "line" + to_string(fsm.id));
+      fsm.fst_line   = out.createVar(0, fsm.line_label, 32, FST_VT_VCD_INTEGER);
     }
-    unit.fst_file = fstWriterCreateVar(fst, FST_VT_GEN_STRING, FST_VD_IMPLICIT, 0,
-                                       uniqueLabel(unit, "file").c_str(), NULL);
-    unsetFstScope(fst, unit.scope);
+    unit.file_label = uniqueLabel(unit, "file");
+    unit.fst_file   = out.createVar(0, unit.file_label, 0, FST_VT_GEN_STRING);
+    unsetFstScope(out, unit.scope);
   }
 }
 
 // traces the source file of the units, and the source line of each FSM:
 // first line of the current state (0 if none)
-void traceSiliceSources(fstWriterContext *fst, vector<t_silice_unit>& _units, map<string, string>& values, bool first)
+void traceSiliceSources(TraceOut& out, vector<t_silice_unit>& _units, map<string, string>& values, bool first)
 {
   for (auto& unit : _units) {
     if (!unit.fst_file) continue;
     if (first) {
-      fstWriterEmitVariableLengthValueChange(fst, unit.fst_file, unit.file.c_str(), (uint32_t)unit.file.size());
+      out.varlen(unit.fst_file, unit.file.c_str(), (uint32_t)unit.file.size());
     }
     for (auto& fsm : unit.fsms) {
       if (!fsm.fst_line) continue;
@@ -593,7 +627,7 @@ void traceSiliceSources(fstWriterContext *fst, vector<t_silice_unit>& _units, ma
         }
       }
       if (first || line != fsm.line) {
-        fstWriterEmitValueChange32(fst, fsm.fst_line, 32, (uint32_t)line);
+        out.value32(fsm.fst_line, 32, (uint32_t)line);
         fsm.line = line;
       }
     }
@@ -622,6 +656,107 @@ void printSiliceUnits(const vector<t_silice_unit>& units, map<string, string>& v
     }
   }
 }
+
+bool isAbsolutePath(string path)
+{
+  return !path.empty() && (path[0] == '/' || path[0] == '\\' || (path.size() > 1 && path[1] == ':'));
+}
+
+// removes the '.' and 'dir/..' elements of a path, separators become '/'
+string normalizePath(string path)
+{
+  replace(path.begin(), path.end(), '\\', '/');
+  string root;
+  if (path.size() > 1 && path[1] == ':') {
+    root = path.substr(0, 2);
+    path = path.substr(2);
+  }
+  if (!path.empty() && path[0] == '/') root += "/";
+  vector<string> elems, kept;
+  split(path, '/', elems);
+  for (auto& e : elems) {
+    if (e.empty() || e == ".") continue;
+    if (e == ".." && !kept.empty() && kept.back() != "..") {
+      kept.pop_back();
+    } else if (e != ".." || root.empty()) {
+      kept.push_back(e);
+    }
+  }
+  return root + joinPath(kept, 0, (int)kept.size(), "/");
+}
+
+string absolutePath(string path)
+{
+  if (isAbsolutePath(path)) return normalizePath(path);
+  char cwd[4096];
+  if (getcwd(cwd, sizeof(cwd)) == NULL) return normalizePath(path);
+  return normalizePath(string(cwd) + "/" + path);
+}
+
+// locates the source file of a unit: an absolute path is kept, otherwise the
+// file is searched in the Silice source lists (*.files.log next to the blif
+// file), and is otherwise assumed to be in the parent directory of the blif file
+string resolveSiliceSource(string blif_path, string file, const vector<string>& file_lists)
+{
+  if (isAbsolutePath(file)) return file;
+  for (auto& src : file_lists) {
+    if (fileName(src) == fileName(file) && LibSL::System::File::exists(src.c_str())) {
+      return src;
+    }
+  }
+  return normalizePath(fileDir(absolutePath(blif_path)) + "../" + file);
+}
+
+// Silice description of the trace (units, roles of the signals, source files)
+string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>& units)
+{
+  ostringstream f;
+  // source files listed by Silice
+  vector<string> file_lists;
+  {
+    string dir = fileDir(blif_path);
+    vector<string> files;
+    try {
+      LibSL::System::File::listFiles(dir.c_str(), files);
+    } catch (...) { }
+    sort(files.begin(), files.end());
+    const string ext = ".files.log";
+    for (auto& fl : files) {
+      if (fl.size() <= ext.size() || fl.compare(fl.size() - ext.size(), ext.size(), ext) != 0) continue;
+      ifstream in(dir + fl);
+      string line;
+      while (getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) file_lists.push_back(line);
+      }
+    }
+  }
+  f << "silixel 1\n";
+  f << "blif " << absolutePath(blif_path) << "\n";
+  for (auto& unit : units) {
+    if (unit.scope.empty()) continue;
+    f << "unit " << fst_root << "." << fstScope(unit.scope) << " " << unit.module << " " << unit.report << "\n";
+    if (unit.clock_domain >= 0) {
+      f << "  clock " << unit.clock << " " << unit.clock_domain << "\n";
+    }
+    if (!unit.reset.empty()) {
+      f << "  reset " << unit.reset << "\n";
+    }
+    for (auto& var : unit.vars) {
+      if (var.group.empty()) continue;
+      f << "  var " << var.label << " " << var.kind << " " << var.usage << "\n";
+    }
+    for (auto& fsm : unit.fsms) {
+      if (fsm.group.empty()) continue;
+      f << "  fsm " << fsm.id << " " << fsm.label << " " << (fsm.line_label.empty() ? "#" : fsm.line_label) << "\n";
+    }
+    if (unit.fst_file) {
+      f << "  file " << unit.file_label << " " << resolveSiliceSource(blif_path, unit.file, file_lists) << "\n";
+    }
+  }
+  return f.str();
+}
+
 
 // LLM assisted <end>
 

@@ -297,6 +297,9 @@ void reorderLUTs(
       c.src = (inv_reorder[c.src >> 1] << 1) | (c.src & 1);
     }
   }
+  for (auto& s : _clocks.main_srcs) {
+    s = (inv_reorder[s >> 1] << 1) | (s & 1);
+  }
 }
 
 // -----------------------------------------------------------------------------

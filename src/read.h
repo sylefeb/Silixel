@@ -88,8 +88,10 @@ typedef struct s_clock {
 
 // struct holding the clock domains of a design
 typedef struct s_clocks {
-  std::vector<t_clock>       domains; // 0 is the main clock, each domain comes after its source domain
-  std::map<std::string, int> aliases; // signals that are copies of a clock
+  std::vector<t_clock>       domains;   // 0 is the main clock, each domain comes after its source domain
+  std::map<std::string, int> aliases;   // signals that are copies of a clock
+  std::vector<int>           main_srcs; // main clock inputs, simulated as external LUTs at 1,
+                                        // set to 0 during the low half of a cycle if simulated
 } t_clocks;
 
 void readDesign(

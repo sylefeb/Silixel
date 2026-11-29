@@ -1,4 +1,4 @@
-// @sylefeb, watched signals of silixel_cpu
+// @sylefeb, watched signals of silixel_trace
 /*
 BSD 3-Clause License
 
@@ -44,18 +44,24 @@ typedef struct {
   string     name;
   string     base_name;
   string     scope;     // hierarchical scope (dot separated)
-  string     group;     // key grouping of the bits of a variable
-  string     label;     // variable display name
+  string     group_id;     // key to group the bits of a variable
+  string     label;     // display name
   int        bit_index;
   int        lut_index;
   fstHandle  fst_handle;
   fstVarType fst_type;
 } t_watch;
 
-// helpers, defined in silixel_cpu.cc
+class TraceOut;
+
+// helpers, defined in session.cc
 string   base_name(string str);
 string   scope_name(string str);
 int      index(string str);
 t_watch& add_watch(string signal, const map<string, int>& indices, vector<t_watch> &_watches);
-void     setFstScope(fstWriterContext *fst, string scope);
-void     unsetFstScope(fstWriterContext *fst, string scope);
+void     setFstScope(TraceOut& out, string scope);
+void     unsetFstScope(TraceOut& out, string scope);
+// renames a top-level scope of the netlist in the FST trace
+void     renameFstRoot(string node, string name);
+// scope of the netlist as written in the FST trace
+string   fstScope(string scope);

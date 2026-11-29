@@ -1,4 +1,4 @@
-// @sylefeb, Silice specific support for silixel_cpu
+// @sylefeb, Silice specific support for silixel_trace
 /*
 BSD 3-Clause License
 
@@ -40,6 +40,7 @@ using namespace std;
 
 #include "read.h"
 #include "watch.h"
+#include "trace_out.h"
 
 // LLM assisted <start>
 
@@ -50,6 +51,7 @@ typedef struct {
   string         kind;     // var / output / input
   string         usage;    // ff / wire / const / bound / notused / ...
   vector<string> vnames;   // low-level signal names (d,q for FFs)
+  string         port;     // output FFs: comb (port is d) / reg (port is q), empty otherwise
   string         label;    // display name
   string         group;    // watch group, empty if not in netlist
 } t_silice_var;
@@ -62,37 +64,45 @@ typedef struct s_silice_fsm {
   map<uint64_t, int> lines;  // state value => first (min) source line of the state
   int                line     = 0; // current source line (traced as lineN)
   fstHandle          fst_line = 0;
+  string             line_label;   // display name of the traced source line
 } t_silice_fsm;
 
 // Silice unit, from .vio.log report
 typedef struct s_silice_unit {
-  string               name;   // from the report (e.g. M_main_divA, __main for the root)
-  string               module; // Verilog module name (e.g. M_main_divA, M_main for a __main)
+  string               name;   // from the report (e.g. M_main_divA, main for the root)
+  string               module; // Verilog module name (e.g. M_main_divA, M_main for main)
+  bool                 root = false; // root unit of the report
   string               report; // file name of the report where found
   string               scope;  // hierarchical scope
   vector<t_silice_var> vars;
   vector<t_silice_fsm> fsms;   // FSMs (from the .fsm.log reports)
   string               file;   // source file of the unit (from the .fsm.log reports)
   fstHandle            fst_file = 0;
+  string               file_label; // display name of the traced source file
   string               clock;  // display name of the clock, empty if not a clock signal
   int                  clock_domain = -1;
   string               reset;  // display name of the reset, empty if not in netlist
   string               reset_group; // watch group of the reset
 } t_silice_unit;
 
-// lists the Silice .vio.log reports in the directory of the blif file
+// finds the Silice .vio.log reports in the directory of the blif file, false if none
+bool findSiliceReports(string blif_path, vector<string>& _paths);
+// lists the Silice .vio.log reports in the directory of the blif file, exits if none
 void listSiliceReports(string blif_path, vector<string>& _paths);
 // loads the Silice reports and adds watches for the units found in the netlist
 void addSiliceDesign(string blif_path, const vector<string>& reports, const map<string, int>& indices,
   const t_clocks& clocks, vector<t_silice_unit>& _units, vector<t_watch>& _watches);
 // declares the clock of each unit in the FST trace, as an alias of its domain
-void addSiliceFstClocks(fstWriterContext *fst, const vector<t_silice_unit>& units, const vector<fstHandle>& fst_domains);
+void addSiliceFstClocks(TraceOut& out, const vector<t_silice_unit>& units, const vector<fstHandle>& fst_domains);
 // declares in the FST trace the source file of the units with a traced FSM,
 // and the source line of each traced FSM
-void addSiliceFstSources(fstWriterContext *fst, vector<t_silice_unit>& _units);
+void addSiliceFstSources(TraceOut& out, vector<t_silice_unit>& _units);
 // traces the source file of the units, and the source line of each FSM
-void traceSiliceSources(fstWriterContext *fst, vector<t_silice_unit>& _units, map<string, string>& values, bool first);
+void traceSiliceSources(TraceOut& out, vector<t_silice_unit>& _units, map<string, string>& values, bool first);
 // displays all variables, outputs and inputs of all units
 void printSiliceUnits(const vector<t_silice_unit>& units, map<string, string>& values);
+// Silice description of the trace (units, roles of the signals, source files)
+// fst_root is the FST scope above the units
+string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>& units);
 
 // LLM assisted <end>

@@ -1,11 +1,6 @@
 cmake_minimum_required(VERSION 3.5)
 project(fstapi)
 
-INCLUDE_DIRECTORIES(
-  ${PROJECT_SOURCE_DIR}/
-  ${PROJECT_SOURCE_DIR}/../LibSL/src/libs/src/zlib/
-)
-
 ADD_LIBRARY(fstapi
   fastlz.c
   fastlz.h
@@ -14,3 +9,7 @@ ADD_LIBRARY(fstapi
   fstapi.c
   fstapi.h
 )
+
+# public: fstapi.h includes zlib.h (LibSL zlib target)
+TARGET_INCLUDE_DIRECTORIES(fstapi PUBLIC ${PROJECT_SOURCE_DIR}/)
+TARGET_LINK_LIBRARIES(fstapi PUBLIC zlib)

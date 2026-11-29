@@ -76,6 +76,26 @@ void readConfig(
 
 // -------------------------------------------------------------------
 
+// reads the port=net bindings of a .subckt
+void readBindings(
+  LibSL::BasicParser::Parser<LibSL::BasicParser::FileStream>& parser,
+  map<string,string>& _bindings)
+{
+  vector<string> bindings;
+  readList(parser, bindings);
+  for (auto b : bindings) {
+    std::vector<std::string> left_right;
+    split(b,'=',left_right);
+    if (left_right.size() != 2) {
+      fprintf(stderr,"<warning> cannot interpret binding %s\n",b.c_str());
+    } else {
+      _bindings[left_right[0]] = left_right[1];
+    }
+  }
+}
+
+// -------------------------------------------------------------------
+
 ushort lut_config(const std::vector<std::pair<std::string, std::string> >& config_strings)
 {
   ushort cfg = 0;
@@ -168,18 +188,12 @@ void parse(const char *fname, t_blif& _blif)
         if (type == "$mem_v2") {
           in_bram = true;
           _blif.brams.push_back(t_bram_nfo());
-          vector<string> bindings;
-          readList(parser, bindings);
-          for (auto b : bindings) {
-            std::vector<std::string> left_right;
-            split(b,'=',left_right);
-            if (left_right.size() != 2) {
-              fprintf(stderr,"<warning> cannot interpret binding %s\n",b.c_str());
-            } else {
-              _blif.brams.back().bindings[left_right[0]] = left_right[1];
-              // fprintf(stderr,"%s  =  %s\n",left_right[0].c_str(),left_right[1].c_str());
-            }
-          }
+          readBindings(parser, _blif.brams.back().bindings);
+        } else if (type == "silixel_oddr") {
+          _blif.oddrs.push_back(t_oddr_nfo());
+          readBindings(parser, _blif.oddrs.back().bindings);
+        } else if (type != "$print" && type != "$check") { // ($display, assertions)
+          fprintf(stderr, "\n<warning> cell '%s' is not supported, ignored\n", type.c_str());
         }
       } else if (type == ".param") {
         if (in_subckt && in_bram) {
@@ -190,18 +204,21 @@ void parse(const char *fname, t_blif& _blif)
             id = parser.readString();
             _blif.brams.back().name = id;
           } else if (param == "INIT") {
-            // read init bits and store
+            // read init bits and store (SIZE*WIDTH bits, first entry last)
             parser.skipSpaces();
-            uint b = 0;
+            string bits;
             while (1) {
               char next = parser.readChar(false);
               if (next == '\n') {
                 break;
               } else {
-                char bit = parser.readChar(true);
-                _blif.brams.back().data.set(b, (bit == '1'));
-                ++b;
+                bits.push_back(parser.readChar(true));
               }
+            }
+            uintX& data = _blif.brams.back().data;
+            data = uintX((uint32_t)bits.size());
+            for (uint b = 0; b < bits.size(); ++b) {
+              data.set(b, bits[b] == '1');
             }
             // fprintf(stderr, "read %d init bits\n", _blif.brams.back().data.bitsize());
           } else {

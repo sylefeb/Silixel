@@ -58,7 +58,8 @@ using namespace std;
 
   In most cases, a latch corresponds to the output of a gate, so it is
   simply a matter of connecting to the Q output of the corresponding gate.
-  There are cases however where latches are chained. This requires us to
+  There are cases however where latches are chained, or capture a primary
+  input or a BRAM output directly. This requires us to
   instantiate gates to implement the flip-flops (since we only simulate
   gates). These gates are passthrough, and only their Q output is used,
   see tag [extra gates] in comments below.
@@ -66,7 +67,8 @@ using namespace std;
   Each latch belongs to a clock domain (see t_clocks). Clock signals are
   followed through buffers and inverters to their source: a primary input
   (main clock), the Q output of a latch (Q domain) or any other signal
-  (D domain).
+  (D domain). The main clock is also simulated as an input, so that logic
+  can read its level (see t_clocks::main_srcs).
 */
 
 // follows buffers and inverters back to the source of a clock signal
@@ -140,14 +142,15 @@ void buildSimulData(
       // find input type
       sl_assert(output2src.count(_blif.latches[o.second[1]].input));
       const auto& I = output2src.find(_blif.latches[o.second[1]].input);
-      if (I->second[0] == 1) {
-        // input of this latch is the output (Q) of an earlier latch
+      if (I->second[0] != 0) {
+        // input of this latch is not a gate: the output (Q) of an earlier
+        // latch, a BRAM output or a primary input
         // we need a pass-through gate to do that      [extra gates]
         int g = (int)_blif.gates.size();
         _blif.gates.push_back(t_gate_nfo());
         _blif.gates.back().config_strings.push_back(make_pair("1", "1"));
         _blif.gates.back().inputs.push_back(I->first);
-        string ex = "__extra__" + I->first;
+        string ex = "$extra$" + I->first; // internal net (not traced)
         _blif.gates.back().output = ex;
         _blif.latches[o.second[1]].input = ex;
         output2src[ex] = v2i(0, g);
@@ -242,21 +245,42 @@ void buildSimulData(
     }
     bram_domains.push_back(bd);
   }
-  // -> signals copying a clock (main clock copies are not simulated)
-  set<string> main_copies;
+  // -> signals copying a clock
   for (const auto& o : output2src) {
     if (o.second[0] == 1) continue;
     bool inv;
     string base = resolveClockSignal(_blif, output2src, o.first, inv);
+    if (inv) {
+      continue;
+    }
     if (main_clocks.count(base)) {
-      main_copies.insert(o.first);
-      if (!inv) {
-        _clocks.aliases[o.first] = 0;
-      }
-    } else if (!inv) {
+      _clocks.aliases[o.first] = 0;
+    } else {
       auto D = domain_ids.find(make_pair(base, false));
       if (D != domain_ids.end()) {
         _clocks.aliases[o.first] = D->second;
+      }
+    }
+  }
+  // -> signals depending combinationally on the main clock
+  set<string> main_cone(main_clocks.begin(), main_clocks.end());
+  {
+    map<string, vector<int> > readers;
+    ForArray(_blif.gates, g) {
+      for (const auto& i : _blif.gates[g].inputs) {
+        readers[i].push_back(g);
+      }
+    }
+    vector<string> todo(main_clocks.begin(), main_clocks.end());
+    while (!todo.empty()) {
+      string s = todo.back();
+      todo.pop_back();
+      auto R = readers.find(s);
+      if (R == readers.end()) continue;
+      for (int g : R->second) {
+        if (main_cone.insert(_blif.gates[g].output).second) {
+          todo.push_back(_blif.gates[g].output);
+        }
       }
     }
   }
@@ -286,20 +310,6 @@ void buildSimulData(
       if (_indices.count(o.first)) {
         continue;
       }
-      // main clock and its copies are not simulated
-      if (main_copies.count(o.first)) {
-        continue;
-      }
-      if (o.second[0] == 0) {
-        bool uses_clock = false;
-        for (const auto& i : _blif.gates[o.second[1]].inputs) {
-          uses_clock = uses_clock || main_copies.count(i);
-        }
-        if (uses_clock) {
-          fprintf(stderr, "<warning> '%s' depends on the main clock, not simulated\n", o.first.c_str());
-          continue;
-        }
-      }
       /// create LUT for the D output
       // store index
       _indices[o.first] = (((int)lut_gates.size()) << 1);
@@ -321,6 +331,14 @@ void buildSimulData(
     _brams.push_back(t_bram());
     _brams.back().name     = b.name;
     _brams.back().data     = b.data;
+    // -> SIZE*WIDTH bits (zeros without INIT)
+    uint32_t nbits = (uint32_t)b.size * (uint32_t)b.data_width;
+    if (_brams.back().data.bitsize() == 0) {
+      _brams.back().data = uintX(nbits);
+    } else if (_brams.back().data.bitsize() != nbits) {
+      fprintf(stderr, "<warning> bram '%s' has %d init bits, expected %d\n",
+        b.name.c_str(), _brams.back().data.bitsize(), nbits);
+    }
     _brams.back().rd_clock = bram_domains[bi][0];
     _brams.back().wr_clock = bram_domains[bi][1];
     // -> list what to connect
@@ -393,6 +411,16 @@ void buildSimulData(
     }
   }
 
+  // main clock inputs, 1 unless the simulation toggles them
+  _clocks.main_srcs.clear();
+  for (const auto& c : main_clocks) {
+    auto I = _indices.find(c);
+    if (I != _indices.end() && _luts[I->second >> 1].external) {
+      _clocks.main_srcs.push_back(I->second);
+      _ones.push_back(I->second);
+    }
+  }
+
   // finalize clock domains
   // -> source signals
   map<string, int> latch_of_output;
@@ -404,6 +432,11 @@ void buildSimulData(
     auto I = _indices.find(c.name);
     if (I == _indices.end()) {
       fprintf(stderr, "<error> clock '%s' is not simulated\n", c.name.c_str());
+      exit(-1);
+    }
+    if (main_cone.count(c.name)) {
+      // (D domains are sampled at the posedges of the main clock only)
+      fprintf(stderr, "<error> clock '%s' is gated by the main clock, not supported\n", c.name.c_str());
       exit(-1);
     }
     c.src = I->second;
@@ -483,6 +516,63 @@ void buildSimulData(
 // -----------------------------------------------------------------------------
 
 /*
+  Implements each silixel_oddr with two latches q0, q1 capturing D0 and D1 on
+  the rising edge of C, and a mux Q = C ? q0 : q1. Each latch gets a
+  pass-through gate on its input, as D0/D1 may come from a latch, an input or
+  a constant.
+*/
+static void lowerODDRs(t_blif& _blif)
+{
+  // --- lambda
+  auto passThrough = [&](string input, string output) {
+    _blif.gates.push_back(t_gate_nfo());
+    _blif.gates.back().config_strings.push_back(make_pair("1", "1"));
+    _blif.gates.back().inputs.push_back(input);
+    _blif.gates.back().output = output;
+  };
+  // --- lambda end
+  for (const auto& o : _blif.oddrs) {
+    const char *ports[4] = { "C", "D0", "D1", "Q" };
+    bool connected = true;
+    ForIndex(p, 4) {
+      if (!o.bindings.count(ports[p])) {
+        fprintf(stderr, "<warning> silixel_oddr port '%s' is disconnected, cell ignored\n", ports[p]);
+        connected = false;
+      }
+    }
+    if (!connected) {
+      continue;
+    }
+    string q  = o.bindings.at("Q");
+    // ('$' prefix: internal signals, not traced)
+    string q0 = "$oddr$q0$" + q;
+    string q1 = "$oddr$q1$" + q;
+    // -> one latch per half cycle
+    ForIndex(h, 2) {
+      string d = "$oddr$d" + to_string(h) + "$" + q;
+      passThrough(o.bindings.at(h == 0 ? "D0" : "D1"), d);
+      t_latch_nfo l;
+      l.input  = d;
+      l.output = h == 0 ? q0 : q1;
+      l.type   = "re";
+      l.clock  = o.bindings.at("C");
+      l.init   = "0";
+      _blif.latches.push_back(l);
+    }
+    // -> output mux, inputs C q0 q1 (rows enumerated, lut_config reads '-' as 0)
+    _blif.gates.push_back(t_gate_nfo());
+    auto& mux = _blif.gates.back();
+    for (auto row : { "110", "111", "001", "011" }) {
+      mux.config_strings.push_back(make_pair(row, "1"));
+    }
+    mux.inputs = { o.bindings.at("C"), q0, q1 };
+    mux.output = q;
+  }
+}
+
+// -----------------------------------------------------------------------------
+
+/*
   Reads the design from a BLIF file
 */
 void readDesign(
@@ -497,6 +587,8 @@ void readDesign(
   t_blif blif;
   // parse the blif file
   parse(path, blif);
+  // implement the double data rate outputs with gates and latches
+  lowerODDRs(blif);
   // build the design datastructure
   buildSimulData(blif, _luts, _brams, _outbits, _ones, _indices, _clocks);
 }
