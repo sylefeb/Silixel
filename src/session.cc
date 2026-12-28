@@ -1,4 +1,5 @@
 // @sylefeb, simulation session shared by silixel_trace and silixel_silice
+// LLM assisted reorg
 /*
 BSD 3-Clause License
 
@@ -148,6 +149,7 @@ void unsetFstScope(TraceOut& out, string scope)
 // -----------------------------------------------------------------------------
 
 // LUTs whose D output depends combinationally on the main clock
+// LLM assisted <start>
 static vector<bool> gatherMainClockCombDomain(const vector<t_lut>& luts, const t_clocks& clocks, const vector<int>& fanout)
 {
   vector<bool> comb_domain(luts.size(), false);
@@ -169,6 +171,7 @@ static vector<bool> gatherMainClockCombDomain(const vector<t_lut>& luts, const t
   }
   return comb_domain;
 }
+// LLM assisted <end>
 
 // -----------------------------------------------------------------------------
 

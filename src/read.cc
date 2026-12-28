@@ -159,6 +159,7 @@ void buildSimulData(
       }
     }
   }
+  // LLM assisted <start>
   // clock domains
   // -> main clock: primary inputs clocking latches
   set<string> main_clocks;
@@ -225,6 +226,7 @@ void buildSimulData(
     }
     latch_domains.push_back(domainOf(l.clock, l.type == "fe"));
   }
+  // LLM assisted <end>
   // -> domain of each BRAM port (main clock if not clocked by a signal)
   vector<v2i> bram_domains;
   for (const auto& b : _blif.brams) {
@@ -412,7 +414,7 @@ void buildSimulData(
       _ones.push_back(I->second);
     }
   }
-
+  // LLM assisted <start>
   // main clock inputs, 1 unless the simulation toggles them
   _clocks.main_srcs.clear();
   for (const auto& c : main_clocks) {
@@ -422,7 +424,6 @@ void buildSimulData(
       _ones.push_back(I->second);
     }
   }
-
   // finalize clock domains
   // -> source signals
   map<string, int> latch_of_output;
@@ -498,7 +499,7 @@ void buildSimulData(
     }
     fprintf(stderr, "\n");
   }
-
+  // LLM assisted <end>
   /// DEBUG
 #if 0
   map<int, string> reverse_indices;

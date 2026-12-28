@@ -183,5 +183,8 @@ tool. This is mostly contained in `src/silice_viewer/` and `src/silixel_silice.c
 ## LLM usage
 
 The core of Silixel is written by hand with great care, including this README.
-The one instance of LLM assistance was for multiple clock domains, it has been
-thoroughly reviewed, curated and rewritten for clarity.
+There are a few instances of LLM assistance, for multiple clock domains and to
+reorganize the code to allow better extensibility. All cases have been thoroughly
+reviewed, curated and rewritten for clarity.
+
+See also the repository [LLM policy](LLM.md).
