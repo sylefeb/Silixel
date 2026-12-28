@@ -226,7 +226,6 @@ void buildSimulData(
     }
     latch_domains.push_back(domainOf(l.clock, l.type == "fe"));
   }
-  // LLM assisted <end>
   // -> domain of each BRAM port (main clock if not clocked by a signal)
   vector<v2i> bram_domains;
   for (const auto& b : _blif.brams) {
@@ -288,6 +287,7 @@ void buildSimulData(
       }
     }
   }
+  // LLM assisted <end>
   // -> create one LUT per latch
   vector<int> lut_gates;
   vector<int> lut_domains;

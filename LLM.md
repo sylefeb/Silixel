@@ -4,7 +4,7 @@ The core of Silixel (source files in the folder `src/`) has been carefully hand-
 
 **All commits and all pull requests have to be made by a human contributor taking responsibility for it**.
 
-Indicate code produce with LLM assistance as:
+Indicate code produced with LLM assistance as:
 
 ```
 // LLM assisted <start>
@@ -15,5 +15,4 @@ Indicate code produce with LLM assistance as:
 
 For reorganization code, that is LLM assisted operation moving code around without changing it use `// LLM assisted reorg`
 
-LLMs should not be named by brand or model name,
-only referred to as 'the LLM'.
+LLMs should not be named by brand or model name, only referred to as 'the LLM'.
