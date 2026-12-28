@@ -1,4 +1,5 @@
 // @sylefeb 2026-11-05
+// LLM assisted (reviewed and rewritten for clarity)
 /*
 BSD 3-Clause License
 

@@ -360,6 +360,7 @@ void simulPosEdgeAll_cpu(
 
 // determines which clock domains fire at this posedge of the main clock
 // (before any Q update, so on a q_domain D=1, Q=0 indicates a clock posedge)
+// LLM assisted <start> (reviewed and rewritten for clarity)
 static void simulClocks_cpu(
   const t_clocks&       clocks,
   const vector<uchar>&  outputs,
@@ -384,6 +385,7 @@ static void simulClocks_cpu(
     }
   }
 }
+// LLM assisted <end>
 
 // -----------------------------------------------------------------------------
 

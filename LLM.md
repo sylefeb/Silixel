@@ -2,17 +2,18 @@
 
 The core of Silixel (source files in the folder `src/`) has been carefully hand-written. LLM assistance in this code must remain lightweight, fully reviewed, and curated (code carefully checked and tested, naming and style adjusted, comments reviewed and edited).
 
-The tooling built on top of silixel (1) can make  use of LLM code writing. However, each such code contribution has to be clearly indicated in the source (see below). **All commits and all pull requests have to be made by a human contributor
-taking responsibility for it**.
+**All commits and all pull requests have to be made by a human contributor taking responsibility for it**.
+
+Indicate code produce with LLM assistance as:
 
 ```
 // LLM assisted <start>
  ...
-// LLM assisted <stop>
+// LLM assisted <end>
 ```
 (comment syntax to be adjusted based on language)
 
+For reorganization code, that is LLM assisted operation moving code around without changing it use `// LLM assisted reorg`
+
 LLMs should not be named by brand or model name,
 only referred to as 'the LLM'.
-
-> (1) the Silice wave viewer in `src/silice_viewer`.

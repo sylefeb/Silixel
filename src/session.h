@@ -1,4 +1,5 @@
 // @sylefeb, simulation session shared by silixel_trace and silixel_silice
+// LLM assisted reorg
 /*
 BSD 3-Clause License
 

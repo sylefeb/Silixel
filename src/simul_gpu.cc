@@ -72,11 +72,12 @@ GLBuffer g_LUTs_Outputs;     // uint,  one per LUT, bit 0 (D) bit 1 (Q) bit 2 (d
 GLBuffer g_GPU_OutPortsLocs; // uint,  per outport
 GLBuffer g_GPU_OutPortsVals; // uint,  per outport * CYCLE_BUFFER_LEN (NOTE: total overkill, could be one bit)
 GLBuffer g_GPU_OutInits;     // uint, one per output to initialize
+// LLM assisted <start>
 GLBuffer g_LUTs_Clock;       // uint,  one per LUT, clock domain
 GLBuffer g_Clocks;           // ivec4, one per clock domain (src, src_domain, inverted, q_domain)
 GLBuffer g_ClockState;       // uint,  two per clock domain (fired, previous value)
-
 int      g_NumClocks = 1;
+// LLM assisted <end>
 
 // --------------------------------------------------------------
 const int G = 128;
@@ -88,7 +89,6 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones,const t_clo
   g_ShPosEdge.init();
   g_ShOutPorts.init();
   g_ShInit.init();
-  g_ShClocks.init();
 
   int n_luts = (int)luts.size();
   n_luts += ( (n_luts & (G - 1)) ? (G - (n_luts & (G - 1))) : 0 );
@@ -98,10 +98,13 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones,const t_clo
   g_GPU_OutPortsVals.init((int)g_OutPorts.size() * sizeof(uint) * CYCLE_BUFFER_LEN, GL_SHADER_STORAGE_BUFFER);
   g_GPU_OutPortsLocs.init((int)g_OutPorts.size() * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
   g_GPU_OutInits.init(max(1, (int)ones.size()) * sizeof(uint), GL_SHADER_STORAGE_BUFFER); // mapped below, cannot be empty
+  // LLM assisted <start>
+  g_ShClocks.init();
   g_NumClocks = (int)clocks.domains.size();
   g_LUTs_Clock .init( n_luts                * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
   g_Clocks     .init((g_NumClocks << 2)     * sizeof(int),  GL_SHADER_STORAGE_BUFFER);
   g_ClockState .init((g_NumClocks << 1)     * sizeof(uint), GL_SHADER_STORAGE_BUFFER);
+  // LLM assisted <end>
 
   // we initialize all outputs to zero
   {
@@ -134,6 +137,7 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones,const t_clo
     glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
     glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
   }
+  // LLM assisted <start>
   // -> clock domain of each LUT
   {
     glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_LUTs_Clock.glId());
@@ -170,6 +174,7 @@ void simulInit_gpu(const vector<t_lut>& luts,const vector<int>& ones,const t_clo
     glUnmapBufferARB(GL_SHADER_STORAGE_BUFFER);
     glBindBufferARB(GL_SHADER_STORAGE_BUFFER, 0);
   }
+  // LLM assisted <end>
   // -> outport locations
   {
     glBindBufferARB(GL_SHADER_STORAGE_BUFFER, g_GPU_OutPortsLocs.glId());
@@ -205,9 +210,11 @@ void simulBegin_gpu(
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, g_GPU_OutPortsLocs.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, g_GPU_OutPortsVals.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, g_GPU_OutInits.glId());
+  // LLM assisted <start>
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, g_LUTs_Clock.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, g_Clocks.glId());
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, g_ClockState.glId());
+  // LLM assisted <end>
   // init cells
   g_ShInit.begin();
   g_ShInit.run(v3i((int)ones.size(),1,1));
@@ -259,6 +266,7 @@ void simulCycle_gpu(
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   }
   g_ShSimul.end();
+  // LLM assisted <start>
   // determine which clock domains fire
   g_ShClocks.begin();
   g_ShClocks.num_clocks.set((uint)g_NumClocks);
@@ -266,6 +274,7 @@ void simulCycle_gpu(
                             // GPU: pros, no memory xfer; cons, single thread!!!
   g_ShClocks.end();
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  // LLM assisted <end>
   // simulate positive clock edge
   g_ShPosEdge.begin();
   int n = (int)luts.size();
@@ -359,9 +368,11 @@ void simulTerminate_gpu()
   g_GPU_OutPortsLocs.terminate();
   g_GPU_OutPortsVals.terminate();
   g_GPU_OutInits.terminate();
+  // LLM assisted <start>
   g_LUTs_Clock.terminate();
   g_Clocks.terminate();
   g_ClockState.terminate();
+  // LLM assisted <end>
 }
 
 // --------------------------------------------------------------

@@ -72,6 +72,7 @@ using namespace std;
 */
 
 // follows buffers and inverters back to the source of a clock signal
+// LLM assisted <start>
 static string resolveClockSignal(
   const t_blif&           blif,
   const map<string, v2i>& output2src,
@@ -98,6 +99,7 @@ static string resolveClockSignal(
   }
   return s;
 }
+// LLM assisted <end>
 
 void buildSimulData(
   t_blif&                     _blif,    // might change (adding extra LUTs)

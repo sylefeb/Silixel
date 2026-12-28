@@ -72,6 +72,7 @@ typedef struct s_bram {
    int              wr_clock = 0;
 } t_bram;
 
+// LLM assisted <start>
 // struct holding a clock domain
 // - domain 0 is the main clock, one simulation step is one posedge of the main clock
 // - a Q-domain is clocked by the Q output of a latch: it fires at a step
@@ -85,7 +86,6 @@ typedef struct s_clock {
   bool        inverted = false;
   bool        q_domain = true;
 } t_clock;
-
 // struct holding the clock domains of a design
 typedef struct s_clocks {
   std::vector<t_clock>       domains;   // 0 is the main clock, each domain comes after its source domain
@@ -93,6 +93,7 @@ typedef struct s_clocks {
   std::vector<int>           main_srcs; // main clock inputs, simulated as external LUTs at 1,
                                         // set to 0 during the low half of a cycle if simulated
 } t_clocks;
+// LLM assisted <end>
 
 void readDesign(
   const char                                *path,
