@@ -42,7 +42,6 @@ void analyze(
   std::vector<pair<std::string,int> >& _outbits,
   std::map<std::string, int>&          _indices,
   std::vector<int>&    _ones,
-  t_clocks&            _clocks,
   std::vector<int>&    _step_starts,
   std::vector<int>&    _step_ends,
   std::vector<uchar>&  _depths);
@@ -55,8 +54,7 @@ void reorderLUTs(
   std::vector<t_bram>&            _brams,
   std::vector<pair<std::string,int> >& _outbits,
   std::map<std::string, int>&          _indices,
-  std::vector<int>&               _ones,
-  t_clocks&                       _clocks);
+  std::vector<int>&               _ones);
 
 void buildFanout(
   std::vector<t_lut>&             _luts,

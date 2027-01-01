@@ -1,5 +1,7 @@
 ADD_EXECUTABLE(silixel_silice
 	silixel_silice_main.cc
+	silixel_silice.cc
+	silixel_silice.h
 	viewer_sim.cc
 	viewer_sim.h
 	viewer_dev_spimem.cc
@@ -37,8 +39,6 @@ ADD_EXECUTABLE(silixel_silice
 	../session.cc
 	../session.h
 	../trace_out.h
-	../silixel_silice.cc
-	../silixel_silice.h
 	../simul_cpu.cc
 	../simul_cpu.h
 	../blif.cc

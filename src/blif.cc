@@ -244,8 +244,17 @@ void parse(const char *fname, t_blif& _blif)
               _blif.brams.back().size = v;
             } else if (param == "WIDTH") {
               _blif.brams.back().data_width = v;
+            } else if (param == "RD_CLK_POLARITY") {
+              _blif.brams.back().rclk_neg = (v & 1) == 0; // 0: falling edge
+            } else if (param == "WR_CLK_POLARITY") {
+              _blif.brams.back().wclk_neg = (v & 1) == 0;
+            } else if ((param == "RD_PORTS" || param == "WR_PORTS") && v > 1) {
+              fprintf(stderr, "\n<error> bram %s has %d %s ports, only one is supported\n",
+                      _blif.brams.back().name.c_str(), (int)v, 
+                      param == "RD_PORTS" ? "read" : "write");
+              exit(-1);
             } else {
-              // TODO: check num ports, etc
+              // ignore
             }
           }
         }

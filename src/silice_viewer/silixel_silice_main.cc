@@ -87,6 +87,9 @@ void printUsage()
       "  --paused         opens the view with the simulation paused, on the first cycle\n"
     "  --mem <MB>       memory budget of the history, the oldest half is forgotten\n"
     "                   when it is exceeded (default: 1024)\n"
+    "  --trace <file>   no view: writes the trace in this FST file, then exits (the\n"
+    "                   devices are simulated as well)\n"
+    "  --cycles <n>     number of cycles written by --trace (default: 10000)\n"
     "  --size <w>x<h>   terminal size, when it cannot be queried\n"
     "  --web            displays the view in a web page instead of the terminal,\n"
     "                   served on 127.0.0.1 (open the printed link in a browser)\n"
@@ -138,6 +141,33 @@ int runSlice(ViewerSim& sim, int64_t max_n)
   return done;
 }
 
+// simulates without a view, writing the trace in an FST file; returns the exit code
+int traceToFile(ViewerSim& sim, const string& path, int num_cycles, uint64_t mem_budget)
+{
+  fstWriterContext *fst = fstWriterCreate(path.c_str(), 1);
+  if (fst == NULL) {
+    fprintf(stderr, "<error> --trace: cannot open '%s' for writing\n", path.c_str());
+    return 1;
+  }
+  fstWriterSetTimescale(fst, 1);
+  sim.trace(fst);
+  const int chunk   = 1024;
+  int       percent = 0;
+  while (sim.cycle() < num_cycles) {
+    sim.run(min(chunk, num_cycles - sim.cycle()));
+    // the logs of the devices are not displayed
+    if (sim.historyBytes() > mem_budget) sim.forget((uint64_t)sim.cycle() << 1);
+    int p = (int)((int64_t)sim.cycle() * 10 / num_cycles) * 10;
+    if (p > percent) {
+      percent = p;
+      fprintf(stderr, "%3d%% (%d cycles)\n", percent, sim.cycle());
+    }
+  }
+  fstWriterClose(fst);
+  fprintf(stderr, "trace written in %s\n", path.c_str());
+  return 0;
+}
+
 int main(int argc, const char **argv)
 {
   string blif_path;
@@ -148,6 +178,8 @@ int main(int argc, const char **argv)
   bool   web      = false;
   int    web_port = 0;  // 0: first free port from 8080
   bool   web_pipe = false;
+  string trace_path;     // writes this FST file instead of opening the view
+  int    num_cycles = 0; // cycles in this file, 0: not given
   t_periph_options opts;
   for (int i = 1; i < argc; ++i) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -171,6 +203,22 @@ int main(int argc, const char **argv)
         return 1;
       }
       mem_mb = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--trace") == 0) {
+      if (i + 1 == argc || argv[i + 1][0] == '\0' || strncmp(argv[i + 1], "--", 2) == 0) {
+        fprintf(stderr, "--trace expects a parameter (string, FST file to write)\n");
+        return 1;
+      }
+      trace_path = argv[++i];
+    } else if (strcmp(argv[i], "--cycles") == 0) {
+      // (two time steps per cycle, in an int)
+      char *end = NULL;
+      long  n   = i + 1 == argc ? 0 : strtol(argv[i + 1], &end, 10);
+      if (n <= 0 || n > 1000000000 || *end != '\0') {
+        fprintf(stderr, "--cycles expects a parameter (integer, 1 to 1000000000, cycles to trace)\n");
+        return 1;
+      }
+      num_cycles = (int)n;
+      ++i;
     } else if (strcmp(argv[i], "--size") == 0) {
       if (i + 1 == argc || sscanf(argv[i + 1], "%dx%d", &fixed_w, &fixed_h) != 2) {
         fprintf(stderr, "--size expects a parameter (<width>x<height>, e.g. 120x40)\n");
@@ -233,6 +281,14 @@ int main(int argc, const char **argv)
       return 1;
     }
   }
+  if (trace_path.empty() && num_cycles > 0) {
+    fprintf(stderr, "--cycles is only used with --trace\n");
+    return 1;
+  }
+  if (!trace_path.empty() && (web || web_pipe || paused)) {
+    fprintf(stderr, "--trace opens no view, it cannot be used with --web or --paused\n");
+    return 1;
+  }
   if (web && !web_pipe && !webAvailable()) {
 #if defined(__wasi__)
     fprintf(stderr, "--web: not available in a WASI module, run it through the YoWASP launcher (yowasp-silixel-silice --web)\n");
@@ -262,9 +318,14 @@ int main(int argc, const char **argv)
   }
 
   /// simulate
-  t_trace   trace;
-  ViewerSim sim;
-  sim.load(blif_path, silice != 0, opts, trace);
+  uint64_t  mem_budget = (uint64_t)mem_mb << 20;
+  ViewerSim sim(silice != 0);
+  sim.load(blif_path, opts);
+  if (!trace_path.empty()) {
+    return traceToFile(sim, trace_path, num_cycles > 0 ? num_cycles : 10000, mem_budget);
+  }
+  t_trace trace;
+  sim.trace(trace);
   // a few cycles before the view opens: source files, clock edges for the zoom
   sim.run(64);
   finalizeTrace(trace);
@@ -299,7 +360,6 @@ int main(int argc, const char **argv)
   displaySize(*disp, scr, fixed_w, fixed_h, w, h);
   scr.resize(w, h);
   Viewer viewer(trace, opts);
-  uint64_t mem_budget = (uint64_t)mem_mb << 20;
   viewer.startRun(1000, sim.cycle(), mem_budget, paused);
   {
     vector<unique_ptr<Peripheral> > views;

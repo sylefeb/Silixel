@@ -53,7 +53,7 @@ using namespace std;
 // -----------------------------------------------------------------------------
 
 // forward def
-void simulPosEdgeAll_cpu(const vector<t_lut>&  luts, vector<uchar>& _outputs);
+void simulInitPosEdgeAll_cpu(const vector<t_lut>&  luts, vector<uchar>& _outputs);
 
 // -----------------------------------------------------------------------------
 
@@ -95,7 +95,7 @@ static inline void addFanout(
   while (other != -1) {
     int other_lut = other >> 1;
     if (q_else_d == (other&1)) { // other uses D/Q input
-      if ((_outputs[other_lut] & 4) == 0) { // not yet inserted
+      if ((_outputs[other_lut] & 4) == 0) { // not yet inserted in comb. list (4)
         _outputs[other_lut] |= 4; // tag as inserted
         // insert in comb. depth compute list
         int dpt = depths[other_lut];
@@ -142,35 +142,70 @@ static inline void simulLUT_cpu(
     // fprintf(stderr, "LUT %d changed (new:%d)\n",l<<1,new_value);
     // add fanout to compute list
     addFanout(l, 0, depths, numdepths, fanout, _computelists, _outputs);
-    // add this LUT to posedge list
-    if ((_outputs[l] & 8) == 0) { // not yet inserted
-      _outputs[l] |= 8; // tag as inserted
-      // insert in posedge compute list
-      int dpt = numdepths;
-      int cls = _computelists[dpt];
-      int idx = _computelists[cls]++;
-      _computelists[cls + 1 + idx] = l;
+    if (luts[l].clock != -1) { // if clocked, Q output (FF) is enabled
+      // add this LUT to posedge list
+      if ((_outputs[l] & 8) == 0) { // not yet inserted in posedge list
+        _outputs[l] |= 8; // tag as inserted
+        // insert in posedge list
+        int dpt = numdepths;
+        int cls = _computelists[dpt];
+        int idx = _computelists[cls]++;
+        _computelists[cls + 1 + idx] = l;
+      }
     }
   }
-  // reset inserted flag (preserve posedge flag)
+  // reset comb. list insertion flag (4), preserve posedge list flag (8)
   _outputs[l] &= 3|8;
 }
 
 // -----------------------------------------------------------------------------
 
+// Checks whether there is a clock edge, return 0 if none, 1 if on the correct edge
+// Expects the clock encoded as (clock_lut<<1)|neg
+int clockEdge(const vector<t_lut>& luts,vector<uchar>& _outputs,int clk_id)
+{
+  while (clk_id > -1) {
+    bool neg = (((uint)clk_id)&1) != 0;
+    int  clk = ((uint)clk_id)>>1;
+    if (luts[clk].external) {
+      return 1; // NOTE assumes external clocks are the slowest, and always on edge ;
+      // this could instead by properly simulated, driving the external D appropriately
+    }
+    uchar d =  _outputs[clk] & 1;
+    uchar q = (_outputs[clk] >> 1) & 1;
+    if ((neg && !d && q) || (!neg && d && !q)) { // on edge
+      if (luts[clk].clock > -1) { // itself clocked, keep going
+        clk_id = luts[clk].clock;
+      } else {
+        // NOTE: should never be reached since the whole design
+        // is normally driven from external clocks
+        return 1; // done, on edge
+      }
+    } else {
+      return 0; // clock not on edge
+    }
+  }
+  return 0; // no clock (only if called on clk_id == -1)
+}
+
+// -----------------------------------------------------------------------------
+
 void simulBRAMS_cpu(
+  const vector<t_lut>&  luts,
   vector<t_bram>&      _brams,
   const vector<uchar>&  depths,
   int                   numdepths,
   const vector<int>&    fanout,
-  const t_clock_state&  clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs)
 {
+  static vector<pair<int,bool> > rd_data_updates; // rd_data updates are postponed to not
+                                                  // perturb other BRAMs that may read from it
+  rd_data_updates.clear();
   // process BRAMs
   for (auto &bram : _brams) {
-    bool rd_fired = clock_state.fired[bram.rd_clock] != 0;
-    bool wr_fired = clock_state.fired[bram.wr_clock] != 0;
+    bool rd_edge = clockEdge(luts,_outputs,bram.rd_clock);
+    bool wr_edge = clockEdge(luts,_outputs,bram.wr_clock);
     // make rd_addr
     uint rd_addr = 0;
     for (int i=0;i < bram.rd_addr.size();++i) {
@@ -189,24 +224,20 @@ void simulBRAMS_cpu(
       uint bit     = ((_outputs[lut] >> q_else_d) & 1) ? 1 : 0;
       wr_addr      = wr_addr | (bit << i);
     }
-    // fetch and set rd_data
-    for (int i=0;rd_fired && i < bram.rd_data.size();++i) {
+    // fetch rd_data, postpone write
+    for (int i=0;rd_edge && i < bram.rd_data.size();++i) {
       int  o        = bram.data.bitsize() - (int)(rd_addr * bram.rd_data.size());
       bool bit      = bram.data.get(o - 1 - i);
       int  b        = bram.rd_data[i];
       int  lut      = b >> 1;
       int  q_else_d = b & 1;
-      if (bit) {
-        _outputs[lut] |=  0b11;
-      } else {
-        _outputs[lut] &= ~0b11;
-      }
+      rd_data_updates.push_back(make_pair(lut,bit));
       // add fanout to compute list
       addFanout(lut, 0, depths, numdepths, fanout, _computelists, _outputs);
       addFanout(lut, 1, depths, numdepths, fanout, _computelists, _outputs);
     }
     // get wr_data and store
-    if (wr_fired && !bram.wr_data.empty()) {
+    if (wr_edge && !bram.wr_data.empty()) {
       for (int i=0;i < bram.wr_data.size();++i) {
         int  o        = bram.data.bitsize() - (int)(wr_addr * bram.rd_data.size());
         int  bw       = bram.wr_data[i];
@@ -219,6 +250,14 @@ void simulBRAMS_cpu(
       }
     }
   }
+  // apply rd_data updates
+  for (const auto& [lut,bit] : rd_data_updates) {
+    if (bit) {
+      _outputs[lut] |=  0b11;
+    } else {
+      _outputs[lut] &= ~0b11;
+    }
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -226,18 +265,12 @@ void simulBRAMS_cpu(
 void simulInit_cpu(
   const vector<t_lut>&   luts,
   vector<t_bram>&       _brams,
-  const t_clocks&        clocks,
   const vector<int>&     step_starts,
   const vector<int>&     step_ends,
   const vector<int>&     ones,
-  t_clock_state&        _clock_state,
   vector<int>&          _computelists,
   vector<uchar>&        _outputs)
 {
-  // zero all clock domains fired status
-  _clock_state.fired.assign(clocks.domains.size(), 0); // Q domain
-  _clock_state.prev .assign(clocks.domains.size(), 2); // D domain prev 2:unkown
-  _clock_state.fired[0] = 1; // main clock has fired
   _outputs.resize(luts.size(),0);
   // initialize ones
   for (int o = 0; o < ones.size(); ++o) {
@@ -248,7 +281,7 @@ void simulInit_cpu(
     for (int l = step_starts[0]; l <= step_ends[0]; ++l) {
       simulLUT_cpu(l, luts, _outputs);
     }
-    simulPosEdgeAll_cpu(luts, _outputs);
+    simulInitPosEdgeAll_cpu(luts, _outputs);
   }
   // initialize ones
   // Why a second time? Some of these registers may have been cleared after const resolve
@@ -270,7 +303,7 @@ void simulInit_cpu(
     offset += num + 1; // +1 for list length
   }
   _computelists[step_starts.size()] = offset; // final list for posedge
-  // -> initially we put all LUTs in the computelist
+  // -> initially we put all LUTs in the combinational computelists
   for (int d = 0; d < (int)step_starts.size() ; ++d) {
     int cls = _computelists[d];
     // fill-in list
@@ -280,15 +313,18 @@ void simulInit_cpu(
       _computelists[cls + 1 + idx] = l;
     }
   }
+  // -> we place all LUTs with a clock (Q output (FF) enabled) in the posedge list
   {
     int cls = _computelists[step_starts.size()];
     for (int l = 0; l < luts.size(); ++l) {
-      int idx = _computelists[cls]++;
-      sl_assert(cls + 1 + idx < _computelists.size());
-      _computelists[cls + 1 + idx] = l;
+      if (luts[l].clock != -1) {
+        int idx = _computelists[cls]++;
+        sl_assert(cls + 1 + idx < _computelists.size());
+        _computelists[cls + 1 + idx] = l;
+      }
     }
   }
-  // -> we tag all LUTs as being inserted already
+  // -> we tag all LUTs as being inserted in both combinational (4) and posedge (8) lists already
   for (int l = 0; l < luts.size(); ++l) {
     _outputs[l] |= 4 | 8;
   }
@@ -297,25 +333,6 @@ void simulInit_cpu(
 // -----------------------------------------------------------------------------
 
 void simulCycle_cpu(
-  const vector<t_lut>&   luts,
-  vector<t_bram>&       _brams,
-  const vector<uchar>&   depths,
-	const vector<int>&     step_starts,
-	const vector<int>&     step_ends,
-  const vector<int>&     fanout,
-  const t_clock_state&   clock_state,
-  vector<int>&          _computelists,
-	vector<uchar>&        _outputs)
-{
-  // BRAMs
-  simulBRAMS_cpu(_brams, depths, (int)step_starts.size(), fanout, clock_state, _computelists, _outputs);
-  // LUTs
-  simulLUTs_cpu(luts, depths, step_starts, fanout, _computelists, _outputs);
-}
-
-// -----------------------------------------------------------------------------
-
-void simulLUTs_cpu(
   const vector<t_lut>&   luts,
   const vector<uchar>&   depths,
   const vector<int>&     step_starts,
@@ -339,7 +356,7 @@ void simulLUTs_cpu(
 
 // -----------------------------------------------------------------------------
 
-void simulPosEdgeAll_cpu(
+void simulInitPosEdgeAll_cpu(
   const vector<t_lut>&  luts,
   vector<uchar>&       _outputs)
 {
@@ -358,75 +375,67 @@ void simulPosEdgeAll_cpu(
 
 // -----------------------------------------------------------------------------
 
-// determines which clock domains fire at this posedge of the main clock
-// (before any Q update, so on a q_domain D=1, Q=0 indicates a clock posedge)
-// LLM assisted <start> (reviewed and rewritten for clarity)
-static void simulClocks_cpu(
-  const t_clocks&       clocks,
-  const vector<uchar>&  outputs,
-  t_clock_state&       _clock_state)
-{
-  _clock_state.fired[0] = 1; // main clock always fires
-  for (int d = 1; d < (int)clocks.domains.size(); ++d) {
-    const auto& c = clocks.domains[d];
-    uchar level   = c.inverted ? 0 : 1;
-    if (c.q_domain) {
-      // check whether the source register will get to the active level
-      uchar d_src =  outputs[c.src >> 1] & 1;
-      uchar q_src = (outputs[c.src >> 1] >> 1) & 1;
-      _clock_state.fired[d] =  _clock_state.fired[c.src_domain]
-                            && d_src == level && q_src != level;
-    } else {
-      // check whether the source signal will get to the active level
-      // prev tracks the previous status as the clock is combinational (!)
-      uchar v = (outputs[c.src >> 1] >> (c.src & 1)) & 1;
-      _clock_state.fired[d] = _clock_state.prev[d] == 1 - level && v == level;
-      _clock_state.prev[d]  = v;
-    }
-  }
-}
-// LLM assisted <end>
-
-// -----------------------------------------------------------------------------
-
 void simulPosEdge_cpu(
   const vector<t_lut>&  luts,
-  const t_clocks&       clocks,
+  vector<t_bram>&      _brams,
   const vector<uchar>&  depths,
   int                   numdepths,
   const vector<int>&    fanout,
-  t_clock_state&       _clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs)
 {
-  simulClocks_cpu(clocks, _outputs, _clock_state);
-  int cls = _computelists[numdepths];
+  // BRAMs
+  simulBRAMS_cpu(luts, _brams, depths, numdepths, fanout, _computelists, _outputs);
   // process LUTs
+  static vector<int> postponed;
+  int cls  = _computelists[numdepths]; // posedge header
   int num  = _computelists[cls];
   int keep = 0;
   // cerr << sprint("posedge    num: %5d\n", num);
+  postponed.clear();
   for (int n = 0; n < num; ++n) {
     int l = _computelists[cls + 1 + n];
-    if (!_clock_state.fired[luts[l].clock]) {
-      // domain did not fire, remains in the list
+    if (!clockEdge(luts,_outputs,luts[l].clock)) {
+      // no clock edge, FF stays in the update list
       _computelists[cls + 1 + (keep++)] = l;
       continue;
     }
     uchar d = _outputs[l] & 1;
     uchar q = (_outputs[l] >> 1) & 1;
     if (d != q) {
-      if (d) {
-        _outputs[l] |= 2;
+      if (!luts[l].is_clock) {
+        // nothing clocked by this
+        if (d) {
+          _outputs[l] |= 2;
+        } else {
+          _outputs[l] &= 0xfffffffd;
+        }
+        // add fanout to compute list
+        addFanout(l, 1, depths, numdepths, fanout, _computelists, _outputs);
       } else {
-        _outputs[l] &= 0xfffffffd;
+        // used as a clock, postpone update so all LUTs clocked by
+        // this can still detect the clock edge even if updated after
+        // (there is not pre-ordering enforcing this, the order is
+        //  for combinational updates)
+        postponed.push_back(l);
       }
-      // add fanout to compute list
-      addFanout(l, 1, depths, numdepths, fanout, _computelists, _outputs);
     }
     // reset inserted flag
     _outputs[l] &= 7;
   }
-  // keep only the LUTs of domains that did not fire
+  // process postponed clock LUTs
+  ForArray(postponed,p) {
+    int   l = postponed[p];
+    uchar d = _outputs[l] & 1;
+    if (d) {
+      _outputs[l] |= 2;
+    } else {
+      _outputs[l] &= 0xfffffffd;
+    }
+    // add fanout to compute list
+    addFanout(l, 1, depths, numdepths, fanout, _computelists, _outputs);
+  }
+  // keep the LUTs that where not on a clock edge
   _computelists[cls] = keep;
 }
 

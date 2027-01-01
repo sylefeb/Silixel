@@ -40,36 +40,16 @@ using namespace std;
 #include "read.h"
 #include "analyze.h"
 
-// state of the clock domains
-typedef struct {
-  vector<uchar> fired; // per domain, whether its clock fired at the last posedge
-  vector<uchar> prev;  // for D domains, last value of the clock (2 if unknown)
-} t_clock_state;
-
 void simulInit_cpu(
   const vector<t_lut>&  luts,
   vector<t_bram>&      _brams,
-  const t_clocks&       clocks,
   const vector<int>&    step_starts,
   const vector<int>&    step_ends,
   const vector<int>&    ones,
-  t_clock_state&       _clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 
 void simulCycle_cpu(
-  const vector<t_lut>&  luts,
-  vector<t_bram>&      _brams,
-  const vector<uchar>&  depths,
-  const vector<int>&    step_starts,
-  const vector<int>&    step_ends,
-  const vector<int>&    fanout,
-  const t_clock_state&  clock_state,
-  vector<int>&         _computelists,
-  vector<uchar>&       _outputs);
-
-// settles the LUTs in the compute lists (simulCycle_cpu without the BRAMs)
-void simulLUTs_cpu(
   const vector<t_lut>&  luts,
   const vector<uchar>&  depths,
   const vector<int>&    step_starts,
@@ -79,11 +59,10 @@ void simulLUTs_cpu(
 
 void simulPosEdge_cpu(
   const vector<t_lut>&  luts,
-  const t_clocks&       clocks,
+  vector<t_bram>&      _brams,
   const vector<uchar>&  depths,
   int                   numdepths,
   const vector<int>&    fanout,
-  t_clock_state&       _clock_state,
   vector<int>&         _computelists,
   vector<uchar>&       _outputs);
 

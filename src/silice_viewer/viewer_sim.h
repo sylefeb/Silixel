@@ -37,23 +37,28 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <memory>
 using namespace std;
 
-#include "../session.h"
+#include "silixel_silice.h"
 #include "viewer_trace.h"
 #include "viewer_periph.h"
 
 // LLM assisted <start>
 
 // simulation of the design with its devices, appending to the trace
+// (load, then one of the two trace, then run)
 class ViewerSim
 {
 public:
-  ViewerSim() : m_Ports(m_Session) {}
-  // loads the design, binds the devices and declares the trace
-  // (with the Silice description if silice)
-  void load(const string& blif, bool silice, const t_periph_options& opts, t_trace& _trace);
+  // (silice: Silice design, described by its reports)
+  ViewerSim(bool silice);
+  // loads the design and binds the devices
+  void load(const string& blif, const t_periph_options& opts);
+  // traces in memory, for the view (with the Silice description if any)
+  void trace(t_trace& _trace);
+  // traces in an FST file (closed by the caller)
+  void trace(fstWriterContext *fst);
   // simulates n more cycles
   void run(int n);
-  int  cycle() const { return m_Session.cycle(); }
+  int  cycle() const { return m_Session->cycle(); }
   // views of the devices
   void views(vector<unique_ptr<Peripheral> >& _views);
   // memory allocated for the history of the devices, in bytes
@@ -62,9 +67,11 @@ public:
   void forget(uint64_t t);
 
 private:
-  Session          m_Session;
+  SiliceSession        *m_Silice; // m_Session if a Silice design, NULL otherwise
+  unique_ptr<Session>   m_Session;
   SimPorts              m_Ports;
-  unique_ptr<LiveTrace> m_Live;
+  string                m_Blif;
+  unique_ptr<TraceOut>  m_Out;
   vector<unique_ptr<SimDevice> > m_Devices;
 };
 

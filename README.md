@@ -178,13 +178,11 @@ Silice designs. It is quite advanced and supports simulating many peripherals.
 You can get more details in its [README.md](src/silice_viewer/README.md).
 
 Unfortunately, for lack of time I had to resort on LLM assistance to write this
-tool. This is mostly contained in `src/silice_viewer/` and `src/silixel_silice.cc`.
+tool. This is contained in `src/silice_viewer/`.
 
 ## LLM usage
 
 The core of Silixel is written by hand with great care, including this README.
-There are a few instances of LLM assistance, for multiple clock domains and to
-reorganize the code to allow better extensibility. All cases have been thoroughly
-reviewed, curated and rewritten for clarity.
+LLM-written code is confined to `src/silice_viewer`, with only code reorganization in `session.cc/.h`, `trace_out.h` to allow better extensibility and project separation.
 
 See also the repository [LLM policy](LLM.md).

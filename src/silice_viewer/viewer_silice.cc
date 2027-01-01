@@ -43,7 +43,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //   silixel 1
 //   blif <path>
 //   unit <scope> <module> <report>
-//     clock <label> <domain>
+//     clock <label>
 //     reset <label>
 //     var <label> <kind> <usage>
 //     fsm <id> <state label> <line label>

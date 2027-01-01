@@ -44,15 +44,15 @@ using namespace std;
 // --------------------------------------------------------------
 
 #include "sh_simul.h"
-extern AutoBindShader::sh_simul      g_ShSimul;
+extern AutoBindShader::sh_simul          g_ShSimul;
 #include "sh_posedge.h"
-extern AutoBindShader::sh_posedge    g_ShPosEdge;
+extern AutoBindShader::sh_posedge        g_ShPosEdge;
 #include "sh_outports.h"
-extern AutoBindShader::sh_outports   g_ShOutPorts;
+extern AutoBindShader::sh_outports       g_ShOutPorts;
 #include "sh_init.h"
-extern AutoBindShader::sh_init       g_ShInit;
-#include "sh_clocks.h"
-extern AutoBindShader::sh_clocks     g_ShClocks;
+extern AutoBindShader::sh_init           g_ShInit;
+#include "sh_posedge_clocks.h"
+extern AutoBindShader::sh_posedge_clocks g_ShPosEdgeClocks;
 
 typedef GPUMESH_MVF2(mvf_vertex_2f, mvf_texcoord0_2f) mvf_simple;
 typedef GPUMesh_GL_VBO<mvf_simple>  GLMesh;
@@ -65,8 +65,7 @@ extern GLTimer                       g_GPU_timer;
 
 void simulInit_gpu(
   const vector<t_lut>& luts,
-  const vector<int>&   ones,
-  const t_clocks&      clocks
+  const vector<int>&   ones
 );
 
 void simulBegin_gpu(

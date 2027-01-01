@@ -101,7 +101,6 @@ void analyze(
   vector<pair<string, int> >& _outbits,
   map<string,int>&  _indices,
   vector<int>&      _ones,
-  t_clocks&         _clocks,
   vector<int>&      _step_starts,
   vector<int>&      _step_ends,
   vector<uchar>&    _depths)
@@ -211,7 +210,7 @@ void analyze(
   }
   // reorder the LUTs
   vector<t_lut>  init_luts = _luts;
-  reorderLUTs(init_luts, reorder, inv_reorder, _luts, _brams, _outbits, _indices, _ones, _clocks);
+  reorderLUTs(init_luts, reorder, inv_reorder, _luts, _brams, _outbits, _indices, _ones);
 #if 0
   // print report
   fprintf(stderr,"analysis done\n");
@@ -226,6 +225,17 @@ void analyze(
 
 // -----------------------------------------------------------------------------
 
+// small helper to rewrite the LUT ids
+static inline int reorderId(int ids, const vector<int>& inv_reorder)
+{
+  if (ids == -1) { return -1; }
+  uint r = ((uint)ids) & 1;
+  uint s = ((uint)ids) >> 1;
+  return (int)((inv_reorder[s] << 1) | r);
+}
+
+// -----------------------------------------------------------------------------
+
 // Reorders the LUT datastructure based on input reordering arrays
 void reorderLUTs(
   const vector<t_lut>&       init_luts,
@@ -235,8 +245,7 @@ void reorderLUTs(
   vector<t_bram>&            _brams,
   vector<pair<string,int> >& _outbits,
   map<string, int>&          _indices,
-  vector<int>&               _ones,
-  t_clocks&                  _clocks)
+  vector<int>&               _ones)
 {
   /// apply the reordering
   // -> luts
@@ -246,28 +255,19 @@ void reorderLUTs(
     // NOTE: each individual field of t_lut has to be copied over!
     _luts[o].cfg      = init_luts[l].cfg;
     _luts[o].external = init_luts[l].external;
-    _luts[o].clock    = init_luts[l].clock;
+    _luts[o].clock    = reorderId(init_luts[l].clock,inv_reorder);
+    _luts[o].is_clock = init_luts[l].is_clock;
     for (int i = 0; i < 4 ; ++i) {
-      if (init_luts[l].inputs[i] > -1) {
-        int reg = init_luts[l].inputs[i] &1;
-        int src = init_luts[l].inputs[i]>>1;
-        _luts[o].inputs[i] = (inv_reorder[src]<<1) | reg;
-      } else {
-        _luts[o].inputs[i] = -1;
-      }
+      _luts[o].inputs[i] = reorderId(init_luts[l].inputs[i],inv_reorder);
     }
   }
   // -> bits
   for (int b = 0; b < _outbits.size(); ++b) {
-    int reg            = _outbits[b].second &1;
-    int src            = _outbits[b].second>>1;
-    _outbits[b].second = (inv_reorder[src]<<1) | reg;
+    _outbits[b].second = reorderId(_outbits[b].second,inv_reorder);
   }
   // -> indices
   for (auto& idc : _indices) {
-    int reg    = idc.second & 1;
-    int src    = idc.second >> 1;
-    idc.second = (inv_reorder[src] << 1) | reg;
+    idc.second = reorderId(idc.second,inv_reorder);
   }
   // -> brams
   for (auto& b : _brams) {
@@ -279,26 +279,15 @@ void reorderLUTs(
     vecs.push_back(&b.wr_en);
     for (auto vptr : vecs) {
       for (int i=0;i < (int)vptr->size();++i) {
-        int reg     = vptr->at(i) & 1;
-        int src     = vptr->at(i) >> 1;
-        vptr->at(i) = (inv_reorder[src] << 1) | reg;
+        vptr->at(i) = reorderId(vptr->at(i),inv_reorder);
       }
     }
+    b.rd_clock = reorderId(b.rd_clock,inv_reorder);
+    b.wr_clock = reorderId(b.wr_clock,inv_reorder);
   }
   // -> ones (init)
   for (int b = 0; b < _ones.size(); ++b) {
-    int reg  = _ones[b] & 1;
-    int src  = _ones[b] >> 1;
-    _ones[b] = (inv_reorder[src] << 1) | reg;
-  }
-  // -> clock sources
-  for (auto& c : _clocks.domains) {
-    if (c.src > -1) {
-      c.src = (inv_reorder[c.src >> 1] << 1) | (c.src & 1);
-    }
-  }
-  for (auto& s : _clocks.main_srcs) {
-    s = (inv_reorder[s >> 1] << 1) | (s & 1);
+    _ones[b] = reorderId(_ones[b],inv_reorder);
   }
 }
 

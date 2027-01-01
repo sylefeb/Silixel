@@ -1,4 +1,4 @@
-// @sylefeb, Silice specific support for silixel_trace
+// @sylefeb, Silice specific support for silixel_silice
 /*
 BSD 3-Clause License
 
@@ -51,7 +51,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 using namespace std;
 
-#include "blif.h"
+#include "../blif.h"
 #include "silixel_silice.h"
 
 // -----------------------------------------------------------------------------
@@ -488,37 +488,34 @@ void addSiliceFsmWatches(vector<t_silice_unit>& _units, const map<string, t_sili
   }
 }
 
-// sets the clock domain of the Silice units found in the netlist
-void addSiliceClocks(vector<t_silice_unit>& _units, const t_clocks& clocks)
+// watches a signal (clock or reset) of a Silice unit, false if not in the netlist
+// _label and _group are its display name and its watch group
+bool addSiliceSignal(const t_silice_unit& unit, string name, const map<string, int>& indices,
+  string& _label, string& _group, vector<t_watch>& _watches)
 {
-  for (auto& unit : _units) {
-    if (unit.scope.empty()) continue;
-    auto A = clocks.aliases.find(unit.scope + ".clock");
-    if (A != clocks.aliases.end()) {
-      unit.clock        = uniqueLabel(unit, "clock");
-      unit.clock_domain = A->second;
-    }
+  vector<string> found;
+  findSignalBits(unit.scope + "." + name, indices, found);
+  if (found.empty()) return false;
+  _label = uniqueLabel(unit, name);
+  _group = groupId(unit.scope, _label);
+  for (auto& signal : found) {
+    auto& w    = add_watch(signal, indices, _watches);
+    w.scope    = unit.scope;
+    w.label    = _label;
+    w.group_id = _group;
+    w.fst_type = FST_VT_VCD_WIRE;
   }
+  return true;
 }
 
-// watches the reset of the Silice units found in the netlist
-void addSiliceReset(vector<t_silice_unit>& _units, const map<string, int>& indices, vector<t_watch>& _watches)
+// watches the clock and reset of the Silice units found in the netlist
+void addSiliceClocksResets(vector<t_silice_unit>& _units, const map<string, int>& indices, vector<t_watch>& _watches)
 {
   for (auto& unit : _units) {
     if (unit.scope.empty()) continue;
-    vector<string> found;
-    findSignalBits(unit.scope + ".reset", indices, found);
-    if (!found.empty()) {
-      unit.reset       = uniqueLabel(unit, "reset");
-      unit.reset_group = groupId(unit.scope, unit.reset);
-      for (auto& signal : found) {
-        auto& w    = add_watch(signal, indices, _watches);
-        w.scope    = unit.scope;
-        w.label    = unit.reset;
-        w.group_id = unit.reset_group;
-        w.fst_type = FST_VT_VCD_WIRE;
-      }
-    }
+    string group;
+    addSiliceSignal(unit, "clock", indices, unit.clock, group, _watches);
+    addSiliceSignal(unit, "reset", indices, unit.reset, unit.reset_group, _watches);
   }
 }
 
@@ -554,31 +551,19 @@ void addSiliceWatches(vector<t_silice_unit>& _units, const map<string, int>& ind
 
 // loads the Silice reports and adds watches for the units found in the netlist
 void addSiliceDesign(string blif_path, const vector<string>& reports, const map<string, int>& indices,
-  const t_clocks& clocks, vector<t_silice_unit>& _units, vector<t_watch>& _watches)
+  vector<t_silice_unit>& _units, vector<t_watch>& _watches)
 {
   loadSiliceReports(blif_path, reports, indices, _units);
   // the root unit instanced by the Silice top module (__main) appears with its own name
   for (auto& unit : _units) {
     if (unit.root && unit.scope == "__main") renameFstRoot(unit.scope, unit.name);
   }
-  addSiliceClocks(_units, clocks);
-  addSiliceReset(_units, indices, _watches);
+  addSiliceClocksResets(_units, indices, _watches);
   addSiliceWatches(_units, indices, _watches);
   // FSM states and source lines, using the Silice FSM reports
   map<string, t_silice_fsm_log> fsm_logs;
   loadSiliceFsmLogs(blif_path, fsm_logs);
   addSiliceFsmWatches(_units, fsm_logs, indices, _watches);
-}
-
-// declares the clock of each unit in the FST trace, as an alias of its domain
-void addSiliceFstClocks(TraceOut& out, const vector<t_silice_unit>& units, const vector<fstHandle>& fst_domains)
-{
-  for (auto& unit : units) {
-    if (unit.clock_domain < 0) continue;
-    setFstScope(out, unit.scope);
-    out.createVar(fst_domains[unit.clock_domain], unit.clock, 1, FST_VT_VCD_WIRE);
-    unsetFstScope(out, unit.scope);
-  }
 }
 
 // declares in the FST trace the source file of the units with a traced FSM,
@@ -736,8 +721,8 @@ string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>
   for (auto& unit : units) {
     if (unit.scope.empty()) continue;
     f << "unit " << fst_root << "." << fstScope(unit.scope) << " " << unit.module << " " << unit.report << "\n";
-    if (unit.clock_domain >= 0) {
-      f << "  clock " << unit.clock << " " << unit.clock_domain << "\n";
+    if (!unit.clock.empty()) {
+      f << "  clock " << unit.clock << "\n";
     }
     if (!unit.reset.empty()) {
       f << "  reset " << unit.reset << "\n";
@@ -757,6 +742,29 @@ string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>
   return f.str();
 }
 
+// -----------------------------------------------------------------------------
+
+void SiliceSession::selectWatches()
+{
+  vector<string> reports;
+  listSiliceReports(m_Blif, reports);
+  addSiliceDesign(m_Blif, reports, m_Indices, m_Units, m_Watches);
+}
+
+void SiliceSession::traceSetup(TraceOut& out)
+{
+  addSiliceFstSources(out, m_Units);
+}
+
+void SiliceSession::traceStep(TraceOut& out)
+{
+  traceSiliceSources(out, m_Units, m_Values, m_Cycle == 0);
+}
+
+string SiliceSession::siliceInfo() const
+{
+  return ::siliceInfo(m_Blif, "top", m_Units);
+}
 
 // LLM assisted <end>
 

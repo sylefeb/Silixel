@@ -1,5 +1,4 @@
-// @sylefeb 2026-11-05
-// LLM assisted (reviewed and rewritten for clarity)
+// @sylefeb 2027-01-01
 /*
 BSD 3-Clause License
 
@@ -34,38 +33,21 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #version 430
 
-layout(local_size_x = 1, local_size_y = 1) in;
+layout(local_size_x = 128, local_size_y = 1) in;
 
-coherent layout(std430, binding = 2) buffer Buf2 { uint  outputs[]; };
-readonly layout(std430, binding = 7) buffer Buf7 { ivec4 clocks []; }; // src, src_domain, inverted, q_domain
-coherent layout(std430, binding = 8) buffer Buf8 { uint  state  []; }; // fired, prev
+coherent layout(std430, binding = 2) buffer Buf2 { uint outputs[]; };
+readonly layout(std430, binding = 7) buffer Buf7 { int  clocks []; };
 
-uniform uint num_clocks;
+uniform int num_clocks;
 
-// determines which clock domains fire at this posedge of the main clock
-// (before any Q update, so on a q_domain D=1, Q=0 indicates a clock posedge)
-// see also simulClocks_cpu
 void main()
 {
-  state[0] = 1u;
-  for (uint d = 1u; d < num_clocks; ++d) {
-    ivec4 c     = clocks[d];
-    uint  src   = uint(c.x);
-    uint  level = c.z != 0 ? 0u : 1u;
-    uint  fired;
-    if (c.w != 0) {
-      // check whether the source register will get to the active level
-      uint o = outputs[src >> 1u];
-      fired  = (state[uint(c.y) << 1u] != 0u && (o & 1u) == level
-            && ((o >> 1u) & 1u) != level) ? 1u : 0u;
-    } else {
-      // check whether the source signal will get to the active level
-      // prev in state[(d << 1u) + 1u] tracks the previous status as
-      // the clock is combinational (!)
-      uint v = (outputs[src >> 1u] >> (src & 1u)) & 1u;
-      fired  = (state[(d << 1u) + 1u] == 1u - level && v == level) ? 1u : 0u;
-      state[(d << 1u) + 1u] = v;
+  if (gl_GlobalInvocationID.x < num_clocks)
+  {
+    uint lut_id = clocks[gl_GlobalInvocationID.x];
+    uint outv   = outputs[lut_id];
+    if ((outv & (4u<<16)) != 0u) {
+      outputs[lut_id] = (outv >> 16) & 3u;
     }
-    state[d << 1u] = fired;
   }
 }

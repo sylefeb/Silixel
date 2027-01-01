@@ -35,29 +35,61 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 layout(local_size_x = 128, local_size_y = 1) in;
 
-coherent layout(std430, binding = 2) buffer Buf2 { uint outputs[];     };
-readonly layout(std430, binding = 6) buffer Buf6 { uint clock_lut[];   };
-coherent layout(std430, binding = 8) buffer Buf8 { uint clock_state[]; };
+coherent layout(std430, binding = 2) buffer Buf2 { uint outputs[];  };
+readonly layout(std430, binding = 6) buffer Buf6 { int  clocking[]; };
 
 uniform uint num;
-uniform uint force_all_domains; // force all domains to fire (init)
+uniform int  force_clocks;
+
+ivec3 decodeClocking(int clking)
+{
+  int is_clock = clking&1;
+  clking       = (clking >> 1); // signed r-shift defined in GLSL
+  int neg      = clking&1;
+  clking       = (clking >> 1);
+  int clklut   = clking;
+  return ivec3(is_clock,clklut,neg);
+}
 
 void main()
 {
   if (gl_GlobalInvocationID.x < num)
   {
-    uint lut_id = gl_GlobalInvocationID.x;
-    if (force_all_domains == 0u && clock_state[clock_lut[lut_id] << 1u] == 0u) {
-      // do not update since neither forced nor clock domain fired
-      return; // skip
-    }
-    // update Q output from D, but only if their values differ.
-    uint outv = outputs[lut_id];
-    if ((outv & 1) != ((outv>>1)&1)) {
-      if ((outv & 1u) == 1u) {
-        outputs[lut_id] = 3u;
+    uint  lut_id  = gl_GlobalInvocationID.x;
+    // check whether on a clock edge
+    ivec3 clking  = decodeClocking(clocking[lut_id]);
+    ivec3 current = clking;
+    bool  on_edge = false;
+    while (current.y > -1) {
+      uint d =  outputs[current.y]      & 1u;
+      uint q = (outputs[current.y]>>1u) & 1u;
+      if (((current.z==1) && (d==0u) && (q==1u)) 
+      ||  ((current.z==0) && (d==1u) && (q==0u))) { // on edge
+        current = decodeClocking(clocking[current.y]);
+        if (current.y == -1) { // reached external clock
+          on_edge = true; break;
+        }
       } else {
-        outputs[lut_id] = 0u;
+        break; // not on edge
+      }
+    }
+    if (on_edge || (force_clocks != 0)) {
+      // update Q output from D, but only if their values differ.
+      uint outv = outputs[lut_id];
+      if ((outv & 1u) != ((outv>>1u) & 1u)) { // D != Q
+        if ((outv & 1u) == 1u) {
+          outv = 3u;
+        } else {
+          outv = 0u;
+        }
+      }
+      if (clking.x == 0) {
+        // not a clock, update directly
+        outputs[lut_id]  = outv;
+      } else {
+        // postponed update to not perturb clock edge checks
+        outputs[lut_id] |= ((outv | 4u) << 16);
+        //                          ^^ tags an update occured            
       }
     }
   }

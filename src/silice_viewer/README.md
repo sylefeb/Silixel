@@ -19,8 +19,15 @@ variables, FSM states and source lines, source files). Otherwise, or with
 `--no-silice`, all the signals of the netlist are displayed, and their roles are
 guessed from their names. `--silice` requires the reports.
 
-`silixel_silice` writes no trace file: `silixel_trace` writes `trace.fst` (with
-`--silice`, the description of the units in `trace.fst.silice`).
+**Trace file.** With `--trace <file>`, no view is opened: the design is simulated
+with its devices for `--cycles <n>` cycles (default 10000), and the trace is
+written in an FST file:
+```
+silixel_silice --blif build.blif --trace build.fst --cycles 50000
+```
+The trace has the units, variables and source lines of the Silice reports, or all
+the signals of the netlist without reports (or with `--no-silice`). `silixel_trace`
+is a simpler tool, without devices nor Silice reports.
 
 Selecting the `lineN` (or `stateN`) signal of a unit splits the view, showing the
 source line of the FSM at the cursor. Source files are expected in the parent
@@ -83,15 +90,16 @@ channel and the data channels is fine (the symbol alignment is searched). See
 [designs/hdmi_ddr_test.v](designs/hdmi_ddr_test.v) (two bits per cycle).
 
 **Double data rate outputs.** Silixel simulates one step per posedge of the main
-clock, with slower derived domains only: no negative edge, no clock faster than
-the main one. Double data rate outputs (HDMI, SPI clocks of the flash, PSRAM and
-SDRAM controllers) use the Silixel primitive `silixel_oddr`
-([synth/silixel_prims.v](synth/silixel_prims.v)), a yosys blackbox kept in the
-BLIF (`read_verilog -lib silixel_prims.v`): D0 and D1 are captured on the rising
-edge of C, Q outputs D0 while C is high, then D1 while C is low (ECP5 `ODDRX1F`
-convention). It is simulated as two registers and a mux, for any clock C; the low
-half of the main clock cycle is simulated when some logic reads the main clock.
-A clock gated by the main clock is not supported (error).
+clock. Other clocks are register outputs, using either of their edges: no negative
+edge of the main clock, no clock faster than the main one. Double data rate outputs
+(HDMI, SPI clocks of the flash, PSRAM and SDRAM controllers) use the Silixel
+primitive `silixel_oddr` ([synth/silixel_prims.v](synth/silixel_prims.v)), a yosys
+blackbox kept in the BLIF (`read_verilog -lib silixel_prims.v`): D0 and D1 are
+captured on the rising edge of C, Q outputs D0 while C is high, then D1 while C is
+low (ECP5 `ODDRX1F` convention). It is simulated as two registers and a mux, for any
+clock C; the low half of the main clock cycle is simulated when some logic reads the
+main clock. A clock produced by a gate (e.g. gated by the main clock) or by a BRAM
+is not supported (error).
 
 **Devices.** Some devices are simulated with the design: they read its outputs
 and set its inputs at each half cycle. A device is active when its pins are found

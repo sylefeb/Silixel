@@ -1,5 +1,4 @@
 // @sylefeb 2022-01-04
-// LLM assisted reorg
 /*
 BSD 3-Clause License
 
@@ -52,20 +51,6 @@ using namespace std;
 
 // -----------------------------------------------------------------------------
 
-// writes the Silice description of the trace
-void writesiliceInfo(string path, const string& text)
-{
-  FILE *f = fopen(path.c_str(), "wb");
-  if (f == NULL) {
-    fprintf(stderr, "<error> cannot open '%s' for writing\n", path.c_str());
-    exit(1);
-  }
-  fwrite(text.data(), 1, text.size(), f);
-  fclose(f);
-}
-
-// -----------------------------------------------------------------------------
-
 const char *c_ClockAnim[] = {
 "       _____  \n",
 " _____/     \\  ",
@@ -103,15 +88,11 @@ void printUsage()
     "options:\n"
     "  --blif <file>    blif netlist to simulate (required)\n"
     "  --cycles <n>     number of cycles to simulate, -1 for no limit (default: 10000)\n"
-    "  --silice         Silice design: traces the variables and lines of the units\n"
-    "                   using the Silice reports (*.vio.log, *.fsm.log) found next\n"
-    "                   to the blif file\n"
     "  -h, --help       displays this help\n");
 }
 
 int main(int argc,const char **argv)
 {
-  bool silice_design = false;
   int num_cycles = 10000;
   const char *blif_path = "";
 
@@ -123,9 +104,6 @@ int main(int argc,const char **argv)
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
       printUsage();
       exit(0);
-    } else if (strcmp(argv[i], "--silice") == 0) {
-      silice_design = true;
-      ++i;
     } else if (strcmp(argv[i], "--cycles") == 0) {
       if (i + 1 == argc) {
         fprintf(stderr, "--cycles expects a parameter (integer, number of cycles to simulate)\n");
@@ -165,7 +143,7 @@ int main(int argc,const char **argv)
 
   /// load up design, select the traced signals
   Session session;
-  session.load(blif_path, silice_design);
+  session.load(blif_path);
 
   LibSL::CppHelpers::Console::clear();
   LibSL::CppHelpers::Console::pushCursor();
@@ -181,13 +159,6 @@ int main(int argc,const char **argv)
   fstWriterSetTimescale(fst, 1);
   FstTraceOut out(fst);
   session.trace(out);
-  if (silice_design) {
-    // -> Silice description of the trace
-    writesiliceInfo("./trace.fst.silice", session.siliceInfo());
-  } else {
-    // a description from a previous run would not match this trace
-    remove("./trace.fst.silice");
-  }
 
   LibSL::CppHelpers::Console::popCursor();
   LibSL::CppHelpers::Console::pushCursor();
@@ -219,7 +190,7 @@ int main(int argc,const char **argv)
       const int max_display = 16;
       int num_display = 0;
       for (const auto& g : session.watchGroups()) {
-        if (silice_design || num_display >= max_display) break;
+        if (num_display >= max_display) break;
         fprintf(stderr, "%-40s %s (%s)\n", g.first->base_name.c_str(), g.value->c_str(), g.first->name.c_str());
         ++num_display;
       }

@@ -54,13 +54,15 @@ typedef struct {
   std::vector<std::pair<std::string, std::string> > config_strings;
 } t_gate_nfo;
 
-typedef struct {
+typedef struct s_bram_nfo {
   std::map<std::string,std::string> bindings;
   std::string name;
   int   size;
   int   addr_width;
   int   data_width;
   uintX data;
+  bool  rclk_neg = false; // read  on clock negedge
+  bool  wclk_neg = false; // write on clock negedge
 } t_bram_nfo;
 
 // double data rate output (silixel_oddr, see synth/silixel_prims.v)

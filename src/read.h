@@ -51,11 +51,14 @@ typedef unsigned char uchar;
 //   So for LUT i the index is obtained as (i<<1) + 0 if connected to D
 //                                      or (i<<1) + 1 if connected to Q
 //   Given the index x, the LUT is (x>>1) and (x&1) == 1 if Q, otherwise D
+// - clock is the LUT driving the clock (Q output), written as (lut_id<<1)|neg where neg indicates negedge
+// - is_clock is true if any other LUT FF clock is driven by this
 typedef struct s_lut {
   unsigned short cfg;
   int            inputs[4];
-  bool           external; // TODO: try to move this out of t_lut, only used between read and analyze
-  int            clock;    // clock domain of the Q output (see t_clocks)
+  bool           external; // indicates an externally generated signal (not from within the design itself)
+  int            clock;    // clock LUT (-1 means no clock, otherwise (lut_id<<1)|neg)
+  bool           is_clock; // true if clocking other LUTs
 } t_lut;
 #pragma pack(pop)
 
@@ -68,32 +71,9 @@ typedef struct s_bram {
    std::vector<int> wr_addr;
    std::vector<int> wr_data;
    std::vector<int> wr_en;
-   int              rd_clock = 0; // clock domains (see t_clocks)
-   int              wr_clock = 0;
+   int              rd_clock; // read  clock LUT (-1 means no clock, otherwise (lut_id<<1)|neg)
+   int              wr_clock; // write clock LUT (-1 means no clock, otherwise (lut_id<<1)|neg)
 } t_bram;
-
-// LLM assisted <start>
-// struct holding a clock domain
-// - domain 0 is the main clock, one simulation step is one posedge of the main clock
-// - a Q-domain is clocked by the Q output of a latch: it fires at a step
-//   where its source domain fires and the latch Q rises (falls if inverted)
-// - a D-domain is clocked by a combinational signal: it fires at a
-//   step where the signal is seen rising since the previous step (one step late)
-typedef struct s_clock {
-  std::string name;           // clock signal name
-  int         src = -1;       // clock signal index (main clock is -1)
-  int         src_domain = 0; // domain of the clock latch (Q domain)
-  bool        inverted = false;
-  bool        q_domain = true;
-} t_clock;
-// struct holding the clock domains of a design
-typedef struct s_clocks {
-  std::vector<t_clock>       domains;   // 0 is the main clock, each domain comes after its source domain
-  std::map<std::string, int> aliases;   // signals that are copies of a clock
-  std::vector<int>           main_srcs; // main clock inputs, simulated as external LUTs at 1,
-                                        // set to 0 during the low half of a cycle if simulated
-} t_clocks;
-// LLM assisted <end>
 
 void readDesign(
   const char                                *path,
@@ -101,5 +81,4 @@ void readDesign(
   std::vector<t_bram>&                      _brams,
   std::vector<std::pair<std::string,int> >& _outbits,
   std::vector<int>&                         _ones,
-  std::map<std::string, int>&               _indices,
-  t_clocks&                                 _clocks);
+  std::map<std::string, int>&               _indices);

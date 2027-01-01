@@ -23,7 +23,7 @@ SET(SHADERS
 	sh_posedge
 	sh_outports
 	sh_init
-	sh_clocks
+	sh_posedge_clocks
 	sh_visu
 )
 AUTO_BIND_SHADERS( ${SHADERS} )
@@ -40,8 +40,8 @@ ADD_EXECUTABLE(silixel_demo
 	sh_outports.h
 	sh_init.cs
 	sh_init.h
-	sh_clocks.cs
-	sh_clocks.h
+	sh_posedge_clocks.cs
+	sh_posedge_clocks.h
 	sh_visu.fp
 	sh_visu.vp
 	sh_visu.h
@@ -71,8 +71,6 @@ ADD_EXECUTABLE(silixel_trace
 	session.cc
 	session.h
 	trace_out.h
-	silixel_silice.cc
-	silixel_silice.h
 	watch.h
 	simul_cpu.cc
 	simul_cpu.h
