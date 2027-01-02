@@ -51,38 +51,6 @@ using namespace std;
 #include "blif.h"
 
 // -----------------------------------------------------------------------------
-
-// follows buffers and inverters back to the source of a clock signal
-// LLM assisted <start>
-static string resolveClockSignal(
-  const t_blif&           blif,
-  const map<string, v2i>& signal2blif,
-  string                  s,
-  bool&                  _inverted)
-{
-  _inverted = false;
-  while (true) {
-    auto S = signal2blif.find(s);
-    if (S == signal2blif.end() || S->second[0] != 0) {
-      break; // not a gate
-    }
-    const auto& g = blif.gates[S->second[1]];
-    if (g.inputs.size() != 1) {
-      break;
-    }
-    ushort cfg = lut_config(g.config_strings) & 3;
-    if (cfg == 1) {
-      _inverted = !_inverted; // inverter
-    } else if (cfg != 2) {
-      break;                  // constant
-    }
-    s = g.inputs[0];
-  }
-  return s;
-}
-// LLM assisted <end>
-
-// -----------------------------------------------------------------------------
 /*
   From a read blif file, prepares a data-structure for simulation
   The blif file contains:
@@ -227,8 +195,7 @@ void buildSimulData(
     _luts.back().is_clock = false;
     if (luts_clock[lg] != -1) {
       const auto& l = _blif.latches[luts_clock[lg]];
-      bool inv;
-      string clk = resolveClockSignal(_blif, signal2blif, l.clock, inv);
+      string clk = l.clock;
       auto C = signal2blif.find(clk);
       if (C == signal2blif.end()) {
         fprintf(stderr, "<error> unknown clock '%s'\n", clk.c_str());
@@ -256,10 +223,10 @@ void buildSimulData(
         fprintf(stderr, "<error> combinational clock '%s'\n", clk.c_str());
         exit (-1);
       }
-      uint clk_id = (((I->second)>>1)<<1) | (neg^inv);
+      uint clk_id = (((I->second)>>1)<<1) | (neg);
       _luts.back().clock = clk_id;
       if (C->second[0] == 3) {
-        if (neg^inv) {
+        if (neg) {
           fprintf(stderr, "<error> main clock negedge is used '%s'\n", clk.c_str());
           exit (-1);
         }
@@ -339,9 +306,8 @@ void buildSimulData(
     _brams.back().wr_clock = -1;
     ForIndex(p, 2) {      
       // find the clock signal
-      bool neg;
-      string clk = resolveClockSignal(_blif, signal2blif, bram_clocks[bi][p], neg);
-      neg ^= (p == 0) ? b.rclk_neg : b.wclk_neg; // apply BRAM clock config     
+      string clk = bram_clocks[bi][p];
+      bool neg = (p == 0) ? b.rclk_neg : b.wclk_neg; // apply BRAM clock config     
       auto S = signal2blif.find(clk);
       if (S == signal2blif.end()) {
         continue;
@@ -455,63 +421,6 @@ void buildSimulData(
 // -----------------------------------------------------------------------------
 
 /*
-  Implements each silixel_oddr with two latches q0, q1 capturing D0 and D1 on
-  the rising edge of C, and a mux Q = C ? q0 : q1. Each latch gets a
-  pass-through gate on its input, as D0/D1 may come from a latch, an input or
-  a constant.
-*/
-static void lowerODDRs(t_blif& _blif)
-{
-  // --- lambda
-  auto passThrough = [&](string input, string output) {
-    _blif.gates.push_back(t_gate_nfo());
-    _blif.gates.back().config_strings.push_back(make_pair("1", "1"));
-    _blif.gates.back().inputs.push_back(input);
-    _blif.gates.back().output = output;
-  };
-  // --- lambda end
-  for (const auto& o : _blif.oddrs) {
-    const char *ports[4] = { "C", "D0", "D1", "Q" };
-    bool connected = true;
-    ForIndex(p, 4) {
-      if (!o.bindings.count(ports[p])) {
-        fprintf(stderr, "<warning> silixel_oddr port '%s' is disconnected, cell ignored\n", ports[p]);
-        connected = false;
-      }
-    }
-    if (!connected) {
-      continue;
-    }
-    string q  = o.bindings.at("Q");
-    // ('$' prefix: internal signals, not traced)
-    string q0 = "$oddr$q0$" + q;
-    string q1 = "$oddr$q1$" + q;
-    // -> one latch per half cycle
-    ForIndex(h, 2) {
-      string d = "$oddr$d" + to_string(h) + "$" + q;
-      passThrough(o.bindings.at(h == 0 ? "D0" : "D1"), d);
-      t_latch_nfo l;
-      l.input  = d;
-      l.output = h == 0 ? q0 : q1;
-      l.type   = "re";
-      l.clock  = o.bindings.at("C");
-      l.init   = "0";
-      _blif.latches.push_back(l);
-    }
-    // -> output mux, inputs C q0 q1 (rows enumerated, lut_config reads '-' as 0)
-    _blif.gates.push_back(t_gate_nfo());
-    auto& mux = _blif.gates.back();
-    for (auto row : { "110", "111", "001", "011" }) {
-      mux.config_strings.push_back(make_pair(row, "1"));
-    }
-    mux.inputs = { o.bindings.at("C"), q0, q1 };
-    mux.output = q;
-  }
-}
-
-// -----------------------------------------------------------------------------
-
-/*
   Reads the design from a BLIF file
 */
 void readDesign(
@@ -525,8 +434,6 @@ void readDesign(
   t_blif blif;
   // parse the blif file
   parse(path, blif);
-  // implement the double data rate outputs with gates and latches
-  lowerODDRs(blif);
   // build the design datastructure
   buildSimulData(blif, _luts, _brams, _outbits, _ones, _indices);
 }

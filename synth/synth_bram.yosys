@@ -35,6 +35,8 @@ techmap -map +/adff2dff.v
 
 hierarchy -check -auto-top
 
+techmap -autoproc -map silixel_prims.v
+
 proc
 # async2sync
 flatten

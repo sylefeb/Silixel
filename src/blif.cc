@@ -190,8 +190,8 @@ void parse(const char *fname, t_blif& _blif)
           _blif.brams.push_back(t_bram_nfo());
           readBindings(parser, _blif.brams.back().bindings);
         } else if (type == "silixel_oddr") {
-          _blif.oddrs.push_back(t_oddr_nfo());
-          readBindings(parser, _blif.oddrs.back().bindings);
+          fprintf(stderr, "\n<error> silixel_oddr should no longer appear in blif files (it is now fully synthesized)\n");
+          exit(-1);
         } else if (type != "$print" && type != "$check") { // ($display, assertions)
           fprintf(stderr, "\n<warning> cell '%s' is not supported, ignored\n", type.c_str());
         }
