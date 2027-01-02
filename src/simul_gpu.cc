@@ -285,7 +285,6 @@ void simulCycle_gpu(
 
 void simulEnd_gpu()
 {
-  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, 0);
