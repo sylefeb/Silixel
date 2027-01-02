@@ -142,7 +142,9 @@ int main(int argc,const char **argv)
   }
 
   /// load up design, select the traced signals
-  Session session;
+  FstTracer *fst = new FstTracer("./trace.fst");
+
+  Session session(fst);
   session.load(blif_path);
 
   LibSL::CppHelpers::Console::clear();
@@ -150,14 +152,7 @@ int main(int argc,const char **argv)
   fprintf(stderr, "       _____\n");
   fprintf(stderr, " init_/       ");
 
-  // FST trace
-  fstWriterContext *fst = fstWriterCreate("./trace.fst", 1);
-  if (fst == NULL) {
-    fprintf(stderr,"cannot open trace.fst for writing\n");
-    exit(1);
-  }
-  fstWriterSetTimescale(fst, 1);
-  session.trace(fst);
+  session.trace();
 
   LibSL::CppHelpers::Console::popCursor();
   LibSL::CppHelpers::Console::pushCursor();
@@ -199,7 +194,7 @@ int main(int argc,const char **argv)
     // Sleep(500); /// slow down on purpose
   }
 
-  fstWriterClose(fst);
+  delete (fst);
 
   fprintf(stderr, "\n\noutput: trace.fst\n\n");
 

@@ -51,7 +51,7 @@ using namespace std;
 
 FstTracer::FstTracer(std::string fname)
 {
-  m_Fst = fstWriterCreate("./trace.fst", 1);
+  m_Fst = fstWriterCreate(fname.c_str(), 1);
   if (m_Fst == NULL) {
     fprintf(stderr, "cannot open trace.fst for writing\n");
     exit(1);
@@ -64,10 +64,24 @@ FstTracer::~FstTracer()
   fstWriterClose(m_Fst);
 }
 
+void FstTracer::setValue(TracerHandle *handle, std::string value)
+{
+  auto h = dynamic_cast<FstTracerHandle *>(handle);
+  sl_assert(h != nullptr);
+  fstWriterEmitValueChange(m_Fst, h->fst_handle, value.c_str());
+}
+
+void FstTracer::setValue(TracerHandle *handle, const char *v, int len)
+{
+  auto h = dynamic_cast<FstTracerHandle *>(handle);
+  sl_assert(h != nullptr);
+  fstWriterEmitVariableLengthValueChange(m_Fst, h->fst_handle, v, len);
+}
+
 // -----------------------------------------------------------------------------
 // Helpers
 
-string base_name(string str)
+string Session::base_name(string str)
 {
   size_t dpos = str.rfind('.');
   size_t pos = str.find('[');
@@ -84,7 +98,7 @@ string base_name(string str)
   }
 }
 
-string scope_name(string str)
+string Session::scope_name(string str)
 {
   size_t pos = str.find('[');
   size_t dpos = str.substr(0, pos).rfind('.');
@@ -95,7 +109,7 @@ string scope_name(string str)
   }
 }
 
-int index(string str)
+int Session::index(string str)
 {
   size_t s = str.find('[');
   size_t e = str.find(']', s);
@@ -105,7 +119,7 @@ int index(string str)
   return std::stoi(str.substr(s + 1, e - s - 1));
 }
 
-t_watch& add_watch(string signal, const map<string, int>& indices, vector<t_watch> &_watches)
+t_watch& Session::add_watch(string signal, const map<string, int>& indices, vector<t_watch> &_watches)
 {
   auto I = indices.find(signal);
   if (I == indices.end()) {
@@ -142,7 +156,7 @@ string fstScope(string scope)
   return R == g_FstRoots.end() ? scope : R->second + scope.substr(first.size());
 }
 
-void setFstScope(FstTracer *fst,string scope)
+void setScope(Tracer *tr,string scope)
 {
   if (scope.empty()) {
     return;
@@ -150,11 +164,11 @@ void setFstScope(FstTracer *fst,string scope)
   vector<string> path;
   split(fstScope(scope), '.', path);
   for (auto node : path) {
-    fst->setScope(node);
+    tr->setScope(node);
   }
 }
 
-void unsetFstScope(FstTracer *fst,string scope)
+void unsetScope(Tracer *tr,string scope)
 {
   if (scope.empty()) {
     return;
@@ -162,7 +176,7 @@ void unsetFstScope(FstTracer *fst,string scope)
   vector<string> path;
   split(scope, '.', path);
   for (auto node : path) {
-    fst->unSetScope(node);
+    tr->unSetScope(node);
   }
 }
 
@@ -326,28 +340,27 @@ void Session::traceGroup(t_watch_group& g, bool force)
     v[b.second] = ((m_Outputs[b.first >> 1] >> (b.first & 1)) & 1) ? '1' : '0';
   }
   if (force || v != g.prev) {
-    m_Fst->setValue(g.first->handle, v);
+    m_Tracer->setValue(g.first->handle, v);
     g.prev = v;
   }
 }
 
 // -----------------------------------------------------------------------------
 
-void Session::trace(string fname)
+void Session::trace()
 {
-  m_Fst = new FstTracer(fname);
-  m_Fst->setScope("top");
+  m_Tracer->setScope("top");
   // one variable per group of bits
   set<string> added;
   for (auto& w : m_Watches) {
     if (!added.count(w.group_id)) {
       added.insert(w.group_id);
-      setFstScope(m_Fst,w.scope);
-      w.handle = m_Fst->addSignal(w.label, FST_VT_VCD_REG, max(1, m_BitCounts[w.group_id]));
-      unsetFstScope(m_Fst,w.scope);
+      setScope(m_Tracer,w.scope);
+      w.handle = m_Tracer->addSignal(w.label, FST_VT_VCD_REG, max(1, m_BitCounts[w.group_id]));
+      unsetScope(m_Tracer,w.scope);
     }
   }
-  m_FstClock = m_Fst->addSignal("clock", FST_VT_VCD_REG, 1);
+  m_SigClock = m_Tracer->addSignal("clock", FST_VT_VCD_REG, 1);
   traceSetup();
 }
 
@@ -379,8 +392,8 @@ void Session::callback(bool clock_high)
 
 void Session::step()
 {
-  m_Fst->setTime((m_Cycle << 1) + 0);
-  m_Fst->setValue(m_FstClock, "0");
+  m_Tracer->setTime((m_Cycle << 1) + 0);
+  m_Tracer->setValue(m_SigClock, "0");
   
   if (m_SimulNegEdge) {
     // external clocks go low
@@ -403,8 +416,8 @@ void Session::step()
     }
   }
   
-  m_Fst->setTime((m_Cycle << 1) + 1);
-  m_Fst->setValue(m_FstClock, "1");
+  m_Tracer->setTime((m_Cycle << 1) + 1);
+  m_Tracer->setValue(m_SigClock, "1");
 
   simulPosEdge_cpu(m_Luts, m_Brams, m_Depths, (int)m_StepStarts.size(), m_Fanout, m_ComputeLists, m_Outputs);
 

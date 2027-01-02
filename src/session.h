@@ -57,6 +57,7 @@ public:
   virtual void setScope(std::string scope) = 0;
   virtual void unSetScope(std::string scope) = 0;
   virtual void setValue(TracerHandle *handle, std::string value) = 0;
+  void setValue(TracerHandle *handle, const char *v, int len);
   virtual TracerHandle *addSignal(std::string label, int type, int width) = 0;
   virtual void setTime(uint64_t t) = 0;
 
@@ -85,12 +86,8 @@ public:
     fstWriterSetUpscope(m_Fst);
   }
 
-  void setValue(TracerHandle *handle, std::string value) override
-  {
-    auto h = dynamic_cast<FstTracerHandle *>(handle);
-    sl_assert(h != nullptr);
-    fstWriterEmitValueChange(m_Fst, h->fst_handle, value.c_str());
-  }
+  void setValue(TracerHandle *handle, std::string value);
+  void setValue(TracerHandle *handle, const char *v, int len);
 
   TracerHandle *addSignal(std::string label, int type, int width) override
   {
@@ -106,7 +103,7 @@ public:
   class FstTracerHandle : public TracerHandle
   {
   public:
-    FstTracerHandle() { }
+    FstTracerHandle() : fst_handle(0), fst_type(FST_VT_MIN) { }
     FstTracerHandle(fstHandle fst_handle_, fstVarType fst_type_)
     {
       fst_handle = fst_handle_;
@@ -162,9 +159,11 @@ protected:
   // traces the values of these signals, at the end of each cycle
   virtual void traceStep()  {}
 
+  // tracer
+  Tracer *m_Tracer = nullptr;
+  // design
   std::string                              m_Blif;
   bool                                     m_HasReset = false;
-  // design
   std::vector<uint>                        m_ExtClocks; // external clocks driving the design (typicall just one)
   std::vector<t_lut>                       m_Luts;
   std::vector<t_bram>                      m_Brams;
@@ -182,22 +181,31 @@ protected:
   bool                                     m_Propagate  = false;
   std::function<void(bool)>                m_Callback;
   // traced signals
-  FstTracer                               *m_Fst = nullptr;
   std::vector<t_watch>                     m_Watches;
   std::map<std::string, int>               m_BitCounts;
   std::map<std::string, std::string>       m_Values;
   std::vector<t_watch_group>               m_WatchGroups;
   bool                                     m_SimulNegEdge = false; // whether negedge has to be simulated
-  FstTracer::TracerHandle                 *m_FstClock = nullptr;
+  Tracer::TracerHandle                    *m_SigClock = nullptr;
   // change detection of the traced groups
   std::vector<int>                         m_LutWatchGroupStart; // start of a LUT group in m_LutWatchGroupList
   std::vector<int>                         m_LutWatchGroupList;  // all the LUT groups one after the other
   std::vector<uint64_t>                    m_OutputsSnapshot;    // record of all D/Q outputs for change detection
   std::vector<uchar>                       m_DirtyWatchGroups;   // indicates which groups changed
 
+  // helpers
+  static string   base_name(string str);
+  static string   scope_name(string str);
+  static int      index(string str);
+  static t_watch& add_watch(string signal, const map<string, int> &indices, vector<t_watch> &_watches);
+
 public:
 
-  Session() {}
+  Session(Tracer *tracer)
+  {
+    m_Tracer = tracer;
+  }
+
   virtual ~Session() {}
 
   Session(const Session&)            = delete;
@@ -206,7 +214,7 @@ public:
   // load the design
   void   load(std::string blif_path);
   // start tracing signals
-  void   trace(std::string fname);
+  void   trace();
   // simulate one cycle
   void   step();
   // callback(clock_high), called after half cycles
