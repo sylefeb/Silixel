@@ -61,9 +61,8 @@ static bool isIndexed(const string& s, const char *prefix, int& _id)
 
 // -----------------------------------------------------------------------------
 
-static void storeValue(t_trace& _trace, uint64_t time, fstHandle h, const char *v, uint32_t len)
+static void storeValue(t_trace& _trace, uint64_t time, int h, const char *v, uint32_t len)
 {
-  if (h >= _trace.changes.size()) return;
   t_changes& c = _trace.changes[h];
   if (c.narrow) {
     uint64_t bits = 0;
@@ -102,7 +101,7 @@ static bool isString(int fst_type)
       || fst_type == FST_VT_SV_SHORTREAL;
 }
 
-LiveTrace::LiveTrace(t_trace& trace, const string& path) : m_Trace(trace)
+LiveTracer::LiveTracer(t_trace& trace, const string& path) : m_Trace(trace)
 {
   m_Trace = t_trace();
   m_Trace.path = path;
@@ -113,7 +112,7 @@ LiveTrace::LiveTrace(t_trace& trace, const string& path) : m_Trace(trace)
 }
 
 // scopes reopened several times are merged
-void LiveTrace::scope(const string& name)
+void LiveTracer::setScope(string name)
 {
   int    parent = m_Stack.back();
   string full   = parent == 0 ? name : m_Trace.scopes[parent].path + "." + name;
@@ -135,52 +134,42 @@ void LiveTrace::scope(const string& name)
   m_Stack.push_back(id);
 }
 
-void LiveTrace::upscope()
+void LiveTracer::unSetScope(string name)
 {
   if (m_Stack.size() > 1) m_Stack.pop_back();
 }
 
-fstHandle LiveTrace::createVar(fstHandle alias, const string& name, int width, fstVarType type)
+Tracer::TracerHandle *LiveTracer::addSignal(string label, int type, int width)
 {
   t_var v;
-  v.name     = name;
+  v.name     = label;
   v.scope    = m_Stack.back();
   v.fst_type = type;
   v.width    = isString(type) ? 0 : width;
-  if (alias == 0) {
-    v.handle = (int)m_Trace.changes.size();
-    m_Trace.changes.push_back(t_changes());
-    m_Trace.changes.back().narrow = !isString(type) && width <= 64;
-  } else {
-    v.handle = (int)alias;
-  }
+  v.handle   = (int)m_Trace.changes.size();
+  m_Trace.changes.push_back(t_changes());
+  m_Trace.changes.back().narrow = !isString(type) && width <= 64;
   m_Trace.scopes[v.scope].vars.push_back((int)m_Trace.vars.size());
   m_Trace.vars.push_back(v);
-  return (fstHandle)v.handle;
+  m_Handles.push_back(unique_ptr<LiveHandle>(new LiveHandle(v.handle)));
+  return m_Handles.back().get();
 }
 
-void LiveTrace::time(uint64_t t)
+void LiveTracer::setTime(uint64_t t)
 {
   m_Time        = t;
   m_Trace.t_end = max(m_Trace.t_end, t);
 }
 
-void LiveTrace::value(fstHandle h, const char *bits)
+void LiveTracer::setValue(TracerHandle *handle, string value)
 {
-  storeValue(m_Trace, m_Time, h, bits, (uint32_t)strlen(bits));
+  setValue(handle, value.c_str(), (int)value.size());
 }
 
-void LiveTrace::value32(fstHandle h, int width, uint32_t v)
+void LiveTracer::setValue(TracerHandle *handle, const char *v, int len)
 {
-  char bits[33];
-  width = max(1, min(32, width));
-  for (int b = 0; b < width; ++b) bits[b] = ((v >> (width - 1 - b)) & 1) ? '1' : '0';
-  storeValue(m_Trace, m_Time, h, bits, (uint32_t)width);
-}
-
-void LiveTrace::varlen(fstHandle h, const char *v, uint32_t len)
-{
-  storeValue(m_Trace, m_Time, h, v, len);
+  // (only receives the handles it made)
+  storeValue(m_Trace, m_Time, static_cast<LiveHandle *>(handle)->index, v, (uint32_t)len);
 }
 
 // -----------------------------------------------------------------------------

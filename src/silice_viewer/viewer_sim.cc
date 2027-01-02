@@ -100,15 +100,14 @@ int SimPorts::cycle() const
 
 // -----------------------------------------------------------------------------
 
-ViewerSim::ViewerSim(bool silice)
-  : m_Silice(silice ? new SiliceSession() : NULL),
-    m_Session(m_Silice ? m_Silice : new Session()),
+ViewerSim::ViewerSim(bool silice, Tracer *tracer)
+  : m_Silice(silice ? new SiliceSession(tracer) : NULL),
+    m_Session(m_Silice ? m_Silice : new Session(tracer)),
     m_Ports(*m_Session)
 { }
 
 void ViewerSim::load(const string& blif, const t_periph_options& opts)
 {
-  m_Blif = blif;
   m_Session->load(blif);
   // devices found on the ports of the design
   vector<unique_ptr<SimDevice> > created;
@@ -126,26 +125,23 @@ void ViewerSim::load(const string& blif, const t_periph_options& opts)
   }
 }
 
-void ViewerSim::trace(t_trace& _trace)
+void ViewerSim::trace()
 {
-  m_Out.reset(new LiveTrace(_trace, m_Blif));
-  m_Session->trace(*m_Out);
+  m_Session->trace();
+}
+
+void ViewerSim::describe(t_trace& _trace) const
+{
   if (m_Silice) {
     istringstream sidecar(m_Silice->siliceInfo());
     applysiliceInfo(sidecar, _trace);
   }
 }
 
-void ViewerSim::trace(fstWriterContext *fst)
-{
-  m_Out.reset(new FstTraceOut(fst));
-  m_Session->trace(*m_Out);
-}
-
 void ViewerSim::run(int n)
 {
   for (int i = 0; i < n; ++i) {
-    m_Session->step(*m_Out);
+    m_Session->step();
   }
 }
 

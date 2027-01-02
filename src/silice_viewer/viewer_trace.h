@@ -36,12 +36,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <vector>
 #include <string>
 #include <map>
+#include <memory>
 #include <iterator>
 #include <algorithm>
 #include <cstdint>
 using namespace std;
 
-#include "../trace_out.h"
+#include "../session.h"
 
 // LLM assisted <start>
 
@@ -106,20 +107,29 @@ typedef struct {
 } t_trace;
 
 // fills a trace with the declarations and value changes of a simulation
-class LiveTrace : public TraceOut
+class LiveTracer : public Tracer
 {
 public:
   // path is displayed as the name of the trace
-  LiveTrace(t_trace& trace, const string& path);
-  void      scope(const string& name) override;
-  void      upscope() override;
-  fstHandle createVar(fstHandle alias, const string& name, int width, fstVarType type) override;
-  void      time(uint64_t t) override;
-  void      value(fstHandle h, const char *bits) override;
-  void      value32(fstHandle h, int width, uint32_t v) override;
-  void      varlen(fstHandle h, const char *v, uint32_t len) override;
+  LiveTracer(t_trace& trace, const string& path);
+  void          setScope(string name) override;
+  void          unSetScope(string name) override;
+  // (type: fstVarType)
+  TracerHandle *addSignal(string label, int type, int width) override;
+  void          setTime(uint64_t t) override;
+  // value as a string of bits, MSB first
+  void          setValue(TracerHandle *handle, string value) override;
+  // variable length value (strings)
+  void          setValue(TracerHandle *handle, const char *v, int len) override;
 private:
+  class LiveHandle : public TracerHandle
+  {
+  public:
+    LiveHandle(int index_) : index(index_) { }
+    int index; // in t_trace::changes
+  };
   t_trace&         m_Trace;
+  vector<unique_ptr<LiveHandle> > m_Handles;
   map<string, int> m_ScopeIds;
   vector<int>      m_Stack;
   uint64_t         m_Time = 0;

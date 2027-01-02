@@ -38,7 +38,6 @@ ADD_EXECUTABLE(silixel_silice
 	viewer_web_page.inc
 	../session.cc
 	../session.h
-	../trace_out.h
 	../simul_cpu.cc
 	../simul_cpu.h
 	../blif.cc

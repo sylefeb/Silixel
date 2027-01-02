@@ -39,6 +39,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <vector>
 #include <fstream>
 #include <algorithm>
+#include <bitset>
 #include <iterator>
 #include <string>
 #include <sstream>
@@ -345,10 +346,10 @@ void loadSiliceReports(string blif_path, const vector<string>& paths, const map<
   // gather all scopes of the netlist
   set<string> scopes;
   for (auto& signal : indices) {
-    string s = scope_name(signal.first);
+    string s = SiliceSession::scope_name(signal.first);
     while (!s.empty() && !scopes.count(s)) {
       scopes.insert(s);
-      s = scope_name(s);
+      s = SiliceSession::scope_name(s);
     }
   }
   for (auto& path : paths) {
@@ -467,7 +468,7 @@ void addSiliceFsmWatches(vector<t_silice_unit>& _units, const map<string, t_sili
       findSignalBits(unit.scope + "._q__idx_fsm" + to_string(fsm.id), indices, found);
       int width = 0;
       for (auto& signal : found) {
-        width = max(width, index(signal) + 1);
+        width = max(width, SiliceSession::index(signal) + 1);
       }
       if (width > 64) {
         fprintf(stderr, "<warning> FSM state register of '%s' is too wide (%d bits), source lines not traced\n",
@@ -476,11 +477,10 @@ void addSiliceFsmWatches(vector<t_silice_unit>& _units, const map<string, t_sili
       if (!found.empty()) {
         fsm.group = groupId(unit.scope, fsm.label);
         for (auto& signal : found) {
-          auto& w    = add_watch(signal, indices, _watches);
+          auto& w    = SiliceSession::add_watch(signal, indices, _watches);
           w.scope    = unit.scope;
           w.label    = fsm.label;
           w.group_id = fsm.group;
-          w.fst_type = FST_VT_VCD_REG;
         }
       }
       unit.fsms.push_back(fsm);
@@ -499,11 +499,10 @@ bool addSiliceSignal(const t_silice_unit& unit, string name, const map<string, i
   _label = uniqueLabel(unit, name);
   _group = groupId(unit.scope, _label);
   for (auto& signal : found) {
-    auto& w    = add_watch(signal, indices, _watches);
+    auto& w    = SiliceSession::add_watch(signal, indices, _watches);
     w.scope    = unit.scope;
     w.label    = _label;
     w.group_id = _group;
-    w.fst_type = FST_VT_VCD_WIRE;
   }
   return true;
 }
@@ -537,11 +536,10 @@ void addSiliceWatches(vector<t_silice_unit>& _units, const map<string, int>& ind
         if (found.empty()) continue;
         var.group = groupId(unit.scope, var.label);
         for (auto& signal : found) {
-          auto& w    = add_watch(signal, indices, _watches);
+          auto& w    = SiliceSession::add_watch(signal, indices, _watches);
           w.scope    = unit.scope;
           w.label    = var.label;
           w.group_id = var.group;
-          w.fst_type = var.usage == "ff" ? FST_VT_VCD_REG : FST_VT_VCD_WIRE;
         }
         break;
       }
@@ -566,9 +564,9 @@ void addSiliceDesign(string blif_path, const vector<string>& reports, const map<
   addSiliceFsmWatches(_units, fsm_logs, indices, _watches);
 }
 
-// declares in the FST trace the source file of the units with a traced FSM,
+// declares in the trace the source file of the units with a traced FSM,
 // and the source line of each traced FSM
-void addSiliceFstSources(TraceOut& out, vector<t_silice_unit>& _units)
+void addSiliceSources(Tracer *tracer, vector<t_silice_unit>& _units)
 {
   for (auto& unit : _units) {
     bool traced = false;
@@ -576,29 +574,29 @@ void addSiliceFstSources(TraceOut& out, vector<t_silice_unit>& _units)
       traced = traced || !fsm.group.empty();
     }
     if (!traced) continue;
-    setFstScope(out, unit.scope);
+    setScope(tracer, unit.scope);
     for (auto& fsm : unit.fsms) {
       if (fsm.group.empty()) continue;
       fsm.line_label = uniqueLabel(unit, "line" + to_string(fsm.id));
-      fsm.fst_line   = out.createVar(0, fsm.line_label, 32, FST_VT_VCD_INTEGER);
+      fsm.sig_line   = tracer->addSignal(fsm.line_label, FST_VT_VCD_INTEGER, 32);
     }
     unit.file_label = uniqueLabel(unit, "file");
-    unit.fst_file   = out.createVar(0, unit.file_label, 0, FST_VT_GEN_STRING);
-    unsetFstScope(out, unit.scope);
+    unit.sig_file   = tracer->addSignal(unit.file_label, FST_VT_GEN_STRING, 0);
+    unsetScope(tracer, unit.scope);
   }
 }
 
 // traces the source file of the units, and the source line of each FSM:
 // first line of the current state (0 if none)
-void traceSiliceSources(TraceOut& out, vector<t_silice_unit>& _units, map<string, string>& values, bool first)
+void traceSiliceSources(Tracer *tracer, vector<t_silice_unit>& _units, map<string, string>& values, bool first)
 {
   for (auto& unit : _units) {
-    if (!unit.fst_file) continue;
+    if (!unit.sig_file) continue;
     if (first) {
-      out.varlen(unit.fst_file, unit.file.c_str(), (uint32_t)unit.file.size());
+      tracer->setValue(unit.sig_file, unit.file.c_str(), (int)unit.file.size());
     }
     for (auto& fsm : unit.fsms) {
-      if (!fsm.fst_line) continue;
+      if (!fsm.sig_line) continue;
       int line = 0;
       const string& v = values[fsm.group];
       if (v.size() <= 64) {
@@ -612,7 +610,7 @@ void traceSiliceSources(TraceOut& out, vector<t_silice_unit>& _units, map<string
         }
       }
       if (first || line != fsm.line) {
-        out.value32(fsm.fst_line, 32, (uint32_t)line);
+        tracer->setValue(fsm.sig_line, bitset<32>((uint32_t)line).to_string());
         fsm.line = line;
       }
     }
@@ -735,7 +733,7 @@ string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>
       if (fsm.group.empty()) continue;
       f << "  fsm " << fsm.id << " " << fsm.label << " " << (fsm.line_label.empty() ? "#" : fsm.line_label) << "\n";
     }
-    if (unit.fst_file) {
+    if (unit.sig_file) {
       f << "  file " << unit.file_label << " " << resolveSiliceSource(blif_path, unit.file, file_lists) << "\n";
     }
   }
@@ -751,14 +749,14 @@ void SiliceSession::selectWatches()
   addSiliceDesign(m_Blif, reports, m_Indices, m_Units, m_Watches);
 }
 
-void SiliceSession::traceSetup(TraceOut& out)
+void SiliceSession::traceSetup()
 {
-  addSiliceFstSources(out, m_Units);
+  addSiliceSources(m_Tracer, m_Units);
 }
 
-void SiliceSession::traceStep(TraceOut& out)
+void SiliceSession::traceStep()
 {
-  traceSiliceSources(out, m_Units, m_Values, m_Cycle == 0);
+  traceSiliceSources(m_Tracer, m_Units, m_Values, m_Cycle == 0);
 }
 
 string SiliceSession::siliceInfo() const

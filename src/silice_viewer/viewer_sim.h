@@ -44,18 +44,19 @@ using namespace std;
 // LLM assisted <start>
 
 // simulation of the design with its devices, appending to the trace
-// (load, then one of the two trace, then run)
+// (load, then trace, then run)
 class ViewerSim
 {
 public:
   // (silice: Silice design, described by its reports)
-  ViewerSim(bool silice);
+  // (tracer: receives the trace, deleted by the caller after the simulation)
+  ViewerSim(bool silice, Tracer *tracer);
   // loads the design and binds the devices
   void load(const string& blif, const t_periph_options& opts);
-  // traces in memory, for the view (with the Silice description if any)
-  void trace(t_trace& _trace);
-  // traces in an FST file (closed by the caller)
-  void trace(fstWriterContext *fst);
+  // starts tracing
+  void trace();
+  // applies the Silice description, if any, to the trace in memory (after trace)
+  void describe(t_trace& _trace) const;
   // simulates n more cycles
   void run(int n);
   int  cycle() const { return m_Session->cycle(); }
@@ -70,8 +71,6 @@ private:
   SiliceSession        *m_Silice; // m_Session if a Silice design, NULL otherwise
   unique_ptr<Session>   m_Session;
   SimPorts              m_Ports;
-  string                m_Blif;
-  unique_ptr<TraceOut>  m_Out;
   vector<unique_ptr<SimDevice> > m_Devices;
 };
 

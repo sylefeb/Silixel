@@ -37,6 +37,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cstring>
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <string>
 
 using namespace std;
@@ -141,16 +142,10 @@ int runSlice(ViewerSim& sim, int64_t max_n)
   return done;
 }
 
-// simulates without a view, writing the trace in an FST file; returns the exit code
-int traceToFile(ViewerSim& sim, const string& path, int num_cycles, uint64_t mem_budget)
+// simulates without a view, writing the trace in the FST file of the tracer
+void traceToFile(ViewerSim& sim, int num_cycles, uint64_t mem_budget)
 {
-  fstWriterContext *fst = fstWriterCreate(path.c_str(), 1);
-  if (fst == NULL) {
-    fprintf(stderr, "<error> --trace: cannot open '%s' for writing\n", path.c_str());
-    return 1;
-  }
-  fstWriterSetTimescale(fst, 1);
-  sim.trace(fst);
+  sim.trace();
   const int chunk   = 1024;
   int       percent = 0;
   while (sim.cycle() < num_cycles) {
@@ -163,9 +158,6 @@ int traceToFile(ViewerSim& sim, const string& path, int num_cycles, uint64_t mem
       fprintf(stderr, "%3d%% (%d cycles)\n", percent, sim.cycle());
     }
   }
-  fstWriterClose(fst);
-  fprintf(stderr, "trace written in %s\n", path.c_str());
-  return 0;
 }
 
 int main(int argc, const char **argv)
@@ -318,14 +310,25 @@ int main(int argc, const char **argv)
   }
 
   /// simulate
+  // (the trace and the tracer outlive the simulation)
   uint64_t  mem_budget = (uint64_t)mem_mb << 20;
-  ViewerSim sim(silice != 0);
+  t_trace   trace;
+  unique_ptr<Tracer> tracer;
+  if (trace_path.empty()) {
+    tracer.reset(new LiveTracer(trace, blif_path));
+  } else {
+    tracer.reset(new FstTracer(trace_path));
+  }
+  ViewerSim sim(silice != 0, tracer.get());
   sim.load(blif_path, opts);
   if (!trace_path.empty()) {
-    return traceToFile(sim, trace_path, num_cycles > 0 ? num_cycles : 10000, mem_budget);
+    traceToFile(sim, num_cycles > 0 ? num_cycles : 10000, mem_budget);
+    tracer.reset(); // closes the file
+    fprintf(stderr, "trace written in %s\n", trace_path.c_str());
+    return 0;
   }
-  t_trace trace;
-  sim.trace(trace);
+  sim.trace();
+  sim.describe(trace);
   // a few cycles before the view opens: source files, clock edges for the zoom
   sim.run(64);
   finalizeTrace(trace);

@@ -39,9 +39,17 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 using namespace std;
 
 #include "../session.h"
-#include "../trace_out.h"
 
 // LLM assisted <start>
+
+// helpers defined in session.cc
+// renames a top-level scope of the netlist in the trace
+void   renameFstRoot(string node, string name);
+// scope of the netlist as written in the trace
+string fstScope(string scope);
+// enters/leaves a scope of the netlist in the trace
+void   setScope(Tracer *tr, string scope);
+void   unsetScope(Tracer *tr, string scope);
 
 // Silice vio, from .vio.log report
 typedef struct {
@@ -62,7 +70,7 @@ typedef struct s_silice_fsm {
   string             group;  // watch group of the state register, empty if not in netlist
   map<uint64_t, int> lines;  // state value => first (min) source line of the state
   int                line     = 0; // current source line (traced as lineN)
-  fstHandle          fst_line = 0;
+  Tracer::TracerHandle *sig_line = nullptr; // traced source line
   string             line_label;   // display name of the traced source line
 } t_silice_fsm;
 
@@ -76,7 +84,7 @@ typedef struct s_silice_unit {
   vector<t_silice_var> vars;
   vector<t_silice_fsm> fsms;   // FSMs (from the .fsm.log reports)
   string               file;   // source file of the unit (from the .fsm.log reports)
-  fstHandle            fst_file = 0;
+  Tracer::TracerHandle *sig_file = nullptr; // traced source file
   string               file_label; // display name of the traced source file
   string               clock;  // display name of the clock, empty if not in netlist
   string               reset;  // display name of the reset, empty if not in netlist
@@ -90,11 +98,11 @@ void listSiliceReports(string blif_path, vector<string>& _paths);
 // loads the Silice reports and adds watches for the units found in the netlist
 void addSiliceDesign(string blif_path, const vector<string>& reports, const map<string, int>& indices,
   vector<t_silice_unit>& _units, vector<t_watch>& _watches);
-// declares in the FST trace the source file of the units with a traced FSM,
+// declares in the trace the source file of the units with a traced FSM,
 // and the source line of each traced FSM
-void addSiliceFstSources(TraceOut& out, vector<t_silice_unit>& _units);
+void addSiliceSources(Tracer *tracer, vector<t_silice_unit>& _units);
 // traces the source file of the units, and the source line of each FSM
-void traceSiliceSources(TraceOut& out, vector<t_silice_unit>& _units, map<string, string>& values, bool first);
+void traceSiliceSources(Tracer *tracer, vector<t_silice_unit>& _units, map<string, string>& values, bool first);
 // displays all variables, outputs and inputs of all units
 void printSiliceUnits(const vector<t_silice_unit>& units, map<string, string>& values);
 // Silice description of the trace (units, roles of the signals, source files)
@@ -106,12 +114,17 @@ string siliceInfo(string blif_path, string fst_root, const vector<t_silice_unit>
 class SiliceSession : public Session
 {
 public:
+  using Session::Session;
+  // helpers used when selecting the watches
+  using Session::scope_name;
+  using Session::index;
+  using Session::add_watch;
   // Silice description of the trace
   string siliceInfo() const;
 protected:
   void   selectWatches() override;
-  void   traceSetup(TraceOut& out) override;
-  void   traceStep(TraceOut& out) override;
+  void   traceSetup() override;
+  void   traceStep() override;
 private:
   vector<t_silice_unit> m_Units;
 };
