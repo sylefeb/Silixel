@@ -38,26 +38,28 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <random>
 #include <algorithm>
 
-#include "viewer_web.h"
-#include "viewer_style.h"
-
 // LLM assisted <start>
 
-#if defined(_WIN32)
-#include <io.h>
-#include <fcntl.h>
-#else
-#include <unistd.h>
-#endif
-
-#if !defined(__wasi__) && !defined(EMSCRIPTEN)
-#define HAS_SOCKETS 1
+// system headers first: the Windows ones define byte, ambiguous with std::byte
+// after a 'using namespace std' (as in the headers of the viewer)
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <io.h>
+#include <fcntl.h>
+#else
+#include <unistd.h>
+#endif
+
+#include "viewer_web.h"
+#include "viewer_style.h"
+
+#if !defined(__wasi__) && !defined(EMSCRIPTEN)
+#define HAS_SOCKETS 1
+#if defined(_WIN32)
 typedef SOCKET t_sock;
 static const t_sock c_NoSock = INVALID_SOCKET;
 static void sockClose(t_sock s) { closesocket(s); }
