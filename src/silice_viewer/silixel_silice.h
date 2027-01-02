@@ -39,7 +39,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 using namespace std;
 
 #include "../session.h"
-#include "../watch.h"
 #include "../trace_out.h"
 
 // LLM assisted <start>

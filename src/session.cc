@@ -1,5 +1,4 @@
 // @sylefeb, simulation session shared by silixel_trace and silixel_silice
-// LLM assisted reorg (packaging into a session class with extensibility)
 /*
 BSD 3-Clause License
 
@@ -48,6 +47,7 @@ using namespace std;
 #include "blif.h"
 
 // -----------------------------------------------------------------------------
+// Helpers
 
 string base_name(string str)
 {
@@ -108,6 +108,9 @@ t_watch& add_watch(string signal, const map<string, int>& indices, vector<t_watc
   return _watches.back();
 }
 
+// -----------------------------------------------------------------------------
+// FST Helpers
+
 map<string, string> g_FstRoots; // top-level scope => name in the FST trace
 
 void renameFstRoot(string node, string name)
@@ -122,7 +125,7 @@ string fstScope(string scope)
   return R == g_FstRoots.end() ? scope : R->second + scope.substr(first.size());
 }
 
-void setFstScope(TraceOut& out, string scope)
+void setFstScope(fstWriterContext *fst,string scope)
 {
   if (scope.empty()) {
     return;
@@ -130,11 +133,11 @@ void setFstScope(TraceOut& out, string scope)
   vector<string> path;
   split(fstScope(scope), '.', path);
   for (auto node : path) {
-    out.scope(node);
+    fstWriterSetScope(fst, FST_ST_VCD_MODULE, node.c_str(), NULL);
   }
 }
 
-void unsetFstScope(TraceOut& out, string scope)
+void unsetFstScope(fstWriterContext *fst,string scope)
 {
   if (scope.empty()) {
     return;
@@ -142,7 +145,7 @@ void unsetFstScope(TraceOut& out, string scope)
   vector<string> path;
   split(scope, '.', path);
   for (auto node : path) {
-    out.upscope();
+    fstWriterSetUpscope(fst);
   }
 }
 
@@ -228,7 +231,7 @@ void Session::selectWatches()
 
 // -----------------------------------------------------------------------------
 
-// D/Q bits of 8 LUTs (the other bits tag the compute lists)
+// D/Q bits of 8 LUTs (the other bits tag states during computations)
 static const uint64_t c_DQMask = 0x0303030303030303ull;
 
 static inline uint64_t outputsWord(const vector<uchar>& outputs, size_t w)
@@ -238,6 +241,8 @@ static inline uint64_t outputsWord(const vector<uchar>& outputs, size_t w)
   memcpy(&v, outputs.data() + i, min<size_t>(8, outputs.size() - i));
   return v & c_DQMask;
 }
+
+// -----------------------------------------------------------------------------
 
 void Session::prepareDirty()
 {
@@ -269,6 +274,8 @@ void Session::prepareDirty()
   m_DirtyWatchGroups.assign(m_WatchGroups.size(), 1);
 }
 
+// -----------------------------------------------------------------------------
+
 // mark all groups reading LUTs that changed
 void Session::markDirty()
 {
@@ -292,36 +299,39 @@ void Session::markDirty()
   }
 }
 
+// -----------------------------------------------------------------------------
+
 // gathers the bits of a dirty group, traced if changed (or if force)
-void Session::traceGroup(TraceOut& out, t_watch_group& g, bool force)
+void Session::traceGroup(t_watch_group& g, bool force)
 {
   string& v = *g.value;
   for (const auto& b : g.bits) {
     v[b.second] = ((m_Outputs[b.first >> 1] >> (b.first & 1)) & 1) ? '1' : '0';
   }
   if (force || v != g.prev) {
-    out.value(g.first->fst_handle, v.c_str());
+    fstWriterEmitValueChange(m_Fst, g.first->fst_handle, v.c_str());
     g.prev = v;
   }
 }
 
 // -----------------------------------------------------------------------------
 
-void Session::trace(TraceOut& out)
+void Session::trace(fstWriterContext *fst)
 {
-  out.scope("top");
+  m_Fst = fst;
+  fstWriterSetScope(m_Fst, FST_ST_VCD_MODULE, "top", NULL);
   // one variable per group of bits
   set<string> added;
   for (auto& w : m_Watches) {
     if (!added.count(w.group_id)) {
       added.insert(w.group_id);
-      setFstScope(out, w.scope);
-      w.fst_handle = out.createVar(0, w.label, max(1, m_BitCounts[w.group_id]), FST_VT_VCD_REG);
-      unsetFstScope(out, w.scope);
+      setFstScope(m_Fst,w.scope);
+      w.fst_handle = fstWriterCreateVar(m_Fst, FST_VT_VCD_REG, FST_VD_IMPLICIT, max(1, m_BitCounts[w.group_id]), w.label.c_str(), 0);
+      unsetFstScope(m_Fst,w.scope);
     }
   }
-  m_FstClock = out.createVar(0, "clock", 1, FST_VT_VCD_REG);
-  traceSetup(out);
+  m_FstClock = fstWriterCreateVar(m_Fst, FST_VT_VCD_REG, FST_VD_IMPLICIT, 1, "clock", 0);
+  traceSetup();
 }
 
 // -----------------------------------------------------------------------------
@@ -331,6 +341,8 @@ void Session::setSignal(int sig, bool v)
   simulSetSignal_cpu(sig, v, m_Depths, (int)m_StepStarts.size(), m_Fanout, m_ComputeLists, m_Outputs);
   m_Propagate = true;
 }
+
+// -----------------------------------------------------------------------------
 
 void Session::callback(bool clock_high)
 {
@@ -346,10 +358,12 @@ void Session::callback(bool clock_high)
   }
 }
 
-void Session::step(TraceOut& out)
+// -----------------------------------------------------------------------------
+
+void Session::step()
 {
-  out.time((m_Cycle << 1) + 0);
-  out.value(m_FstClock, "0");
+  fstWriterEmitTimeChange(m_Fst, (m_Cycle << 1) + 0);
+  fstWriterEmitValueChange(m_Fst, m_FstClock, "0");
   
   if (m_SimulNegEdge) {
     // external clocks go low
@@ -367,13 +381,14 @@ void Session::step(TraceOut& out)
       for (int i = 0; i < (int)m_WatchGroups.size(); ++i) {
         if (!m_DirtyWatchGroups[i]) continue;
         m_DirtyWatchGroups[i] = 0;
-        traceGroup(out, m_WatchGroups[i], false);
+        traceGroup(m_WatchGroups[i], false);
       }
     }
   }
   
-  out.time((m_Cycle << 1) + 1);
-  out.value(m_FstClock, "1");
+  fstWriterEmitTimeChange(m_Fst, (m_Cycle << 1) + 1);
+  fstWriterEmitValueChange(m_Fst, m_FstClock, "1");
+
   simulPosEdge_cpu(m_Luts, m_Brams, m_Depths, (int)m_StepStarts.size(), m_Fanout, m_ComputeLists, m_Outputs);
 
   if (m_SimulNegEdge) {
@@ -396,9 +411,9 @@ void Session::step(TraceOut& out)
   for (int i = 0; i < (int)m_WatchGroups.size(); ++i) {
     if (!m_DirtyWatchGroups[i]) continue;
     m_DirtyWatchGroups[i] = 0;
-    traceGroup(out, m_WatchGroups[i], m_Cycle == 0);
+    traceGroup(m_WatchGroups[i], m_Cycle == 0);
   }
-  traceStep(out);
+  traceStep();
 
   ++m_Cycle;
 }

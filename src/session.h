@@ -1,5 +1,4 @@
 // @sylefeb, simulation session shared by silixel_trace and silixel_silice
-// LLM assisted reorg (packaging into a session class with extensibility)
 /*
 BSD 3-Clause License
 
@@ -32,7 +31,9 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+// -----------------------------------------------------------------------------
 #pragma once
+// -----------------------------------------------------------------------------
 
 #include <vector>
 #include <string>
@@ -41,10 +42,23 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 using namespace std;
 
 #include "simul_cpu.h"
-#include "watch.h"
-#include "trace_out.h"
 
-// traced variables grouped by watched bits for efficiency
+#include "fstapi/fstapi.h"
+
+// traced signal
+typedef struct {
+  string     name;
+  string     base_name;
+  string     scope;     // hierarchical scope (dot separated)
+  string     group_id;  // key to group the bits of a variable
+  string     label;     // display name
+  int        bit_index;
+  int        lut_index;
+  fstHandle  fst_handle;
+  fstVarType fst_type;
+} t_watch;
+
+// traced signal grouped by watched bits for efficiency
 typedef struct {
   const t_watch         *first; // first watch of the group (FST handle, names)
   vector<pair<int,int> > bits;  // pair <watched signal index, position in value>
@@ -52,55 +66,27 @@ typedef struct {
   string                 prev;  // last traced value
 } t_watch_group;
 
-// A Silixel session simulating a design (CPU)
-// (cycle c, main clock low at time 2c+0, posedge at time 2c+1)
+// -----------------------------------------------------------------------------
+
+// Implements a Silixel session simulating a design on the CPU
+// This is regrouped in a class to facilitate later extending it
 class Session
 {
-public:
-
-  Session() {}
-  virtual ~Session() {}
-  Session(const Session&) = delete;
-  Session& operator=(const Session&) = delete;
-
-  // load the design
-  void   load(string blif_path);
-  // add variable traces (FST)
-  void   trace(TraceOut& out);
-  // simulate one cycle
-  void   step(TraceOut& out);
-
-  // callback(clock_high), called after the settle of each half cycle (the low half
-  // only if simulated), before tracing; inputs set by the callback are settled
-  void   setCallback(function<void(bool)> cb) { m_Callback = cb; }
-  // value of a signal (index as in indices())
-  bool   getSignal(int sig) const { return (m_Outputs[sig >> 1] >> (sig & 1)) & 1; }
-  // sets an input signal (propagates after the callback)
-  void   setSignal(int sig, bool v);
-
-  int                          cycle()       const { return m_Cycle; }
-  bool                         halfSteps()   const { return m_SimulNegEdge; }
-  const map<string, int>&      indices()     const { return m_Indices; }
-  const vector<t_watch_group>& watchGroups() const { return m_WatchGroups; }
-
-protected:
-
-  // specialization of the traced signals (see eg. silice_viewer, SiliceSession)
-  // selects the watches, by default all signals of the netlist
-  virtual void selectWatches();
-  // adds more variables to the trace
-  virtual void traceSetup(TraceOut& out) {}
-  // traces the values of these variables, at the end of each cycle
-  virtual void traceStep(TraceOut& out)  {}
-
 private:
 
   void   callback(bool clock_high);
   void   prepareDirty();
   void   markDirty();
-  void   traceGroup(TraceOut& out, t_watch_group& g, bool force);
+  void   traceGroup(t_watch_group& g, bool force);
 
 protected:
+
+  // selects the watches, by default all signals of the netlist
+  virtual void selectWatches();
+  // adds more variables to the trace
+  virtual void traceSetup() {}
+  // traces the values of these variables, at the end of each cycle
+  virtual void traceStep()  {}
 
   string                    m_Blif;
   bool                      m_HasReset = false;
@@ -122,6 +108,7 @@ protected:
   bool                      m_Propagate  = false;
   function<void(bool)>      m_Callback;
   // traced signals
+  fstWriterContext         *m_Fst = NULL;
   vector<t_watch>           m_Watches;
   map<string, int>          m_BitCounts;
   map<string, string>       m_Values;
@@ -134,4 +121,32 @@ protected:
   vector<uint64_t>          m_OutputsSnapshot;    // record of all D/Q outputs for change detection
   vector<uchar>             m_DirtyWatchGroups;   // indicates which groups changed
 
+public:
+
+  Session() {}
+  virtual ~Session() {}
+
+  Session(const Session&)            = delete;
+  Session& operator=(const Session&) = delete;
+
+  // load the design
+  void   load(string blif_path);
+  // add variable traces (FST)
+  void   trace(fstWriterContext *fst);
+  // simulate one cycle
+  void   step();
+  // callback(clock_high), called after half cycles
+  // (the place where to call externally simulated peripherals)
+  void   setCallback(function<void(bool)> cb) { m_Callback = cb; }
+  // value of a signal (index as returned by signalToIndex())
+  bool   getSignal(int sig) const { return (m_Outputs[sig >> 1] >> (sig & 1)) & 1; }
+  // sets an input signal (propagates after the callback)
+  void   setSignal(int sig, bool v);
+
+  int                          cycle()          const { return m_Cycle; }
+  const map<string, int>&      signalToIndex()  const { return m_Indices; }
+  const vector<t_watch_group>& watchGroups()    const { return m_WatchGroups; }
+
 };
+
+// -----------------------------------------------------------------------------

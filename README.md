@@ -173,16 +173,12 @@ Please let me know what you thought, and feel free to [reach out on Mastodon](ht
 
 ## Silice simulation
 
-The directory in `src/silice_viewer` contains a tool using Silixel to simulate
-Silice designs. It is quite advanced and supports simulating many peripherals.
-You can get more details in its [README.md](src/silice_viewer/README.md).
+The directory in `src/silice_viewer` contains a tool using Silixel to simulate Silice designs. It is quite advanced and supports simulating many peripherals. You can get more details in its [README.md](src/silice_viewer/README.md).
 
-Unfortunately, for lack of time I had to resort on LLM assistance to write this
-tool. This is contained in `src/silice_viewer/`.
+Unfortunately, for lack of time I had to resort on LLM assistance to write this tool. This is contained in `src/silice_viewer/`.
 
 ## LLM usage
 
 The core of Silixel is written by hand with great care, including this README.
-LLM-written code is confined to `src/silice_viewer`, with only code reorganization in `session.cc/.h`, `trace_out.h` to allow better extensibility and project separation.
 
 See also the repository [LLM policy](LLM.md).

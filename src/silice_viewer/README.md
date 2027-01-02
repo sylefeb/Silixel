@@ -1,6 +1,13 @@
 # Simulating Silice designs in the terminal
 
-> LLM assisted document
+## Foreword
+
+The Silixel Silice viewer is a way to dynamically simulate a Silice design using the Silixel simulator. 'Dynamically' here means that it can read inputs while simulating, so outputs can react. Don't expect something interactive (gate level simulation is slow but for simplest designs), but this means *input* external peripherals such as SDcard and SDRAM can be included in simulation as they react to the design outputs dynamically. The viewer has an extensible architecture such that additional peripherals are easy to add. Also, it shows eight LEDs by default, has a terminal GUI but also can serve webpages. Very useful for learning and getting started, and indeed it is used in an FPGA+Silice class.
+
+This is a tool I have wanted to do for a long time, but time is
+lacking. So I decided to resort on LLM assistance and prompted my way through it. The end result is certainly not a piece of art, but it works and is useful. Note that the project is almost entirely LLM produced, which I am not proud of.
+
+## Everything below is an LLM produced document
 
 `silixel_silice` simulates a blif netlist and displays the trace in the terminal:
 ```

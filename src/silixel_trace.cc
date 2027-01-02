@@ -157,8 +157,7 @@ int main(int argc,const char **argv)
     exit(1);
   }
   fstWriterSetTimescale(fst, 1);
-  FstTraceOut out(fst);
-  session.trace(out);
+  session.trace(fst);
 
   LibSL::CppHelpers::Console::popCursor();
   LibSL::CppHelpers::Console::pushCursor();
@@ -169,7 +168,7 @@ int main(int argc,const char **argv)
   int cycles = 0;
   while (num_cycles == -1 || cycles < num_cycles) {
 
-    session.step(out);
+    session.step();
 
     // (the timer is only checked every 1024 cycles, reading the time is slow under WASI)
     int console_out = ((cycles & 1023) == 0 && ev.expired()) || (cycles == num_cycles-1);

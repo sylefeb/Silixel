@@ -43,7 +43,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 int SimPorts::find(const vector<string>& names, int width)
 {
-  const map<string, int>& indices = m_Session.indices();
+  const map<string, int>& indices = m_Session.signalToIndex();
   for (const auto& n : names) {
     vector<int> sigs;
     auto I = indices.find(n);
