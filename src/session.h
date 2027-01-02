@@ -57,7 +57,7 @@ public:
   virtual void setScope(std::string scope) = 0;
   virtual void unSetScope(std::string scope) = 0;
   virtual void setValue(TracerHandle *handle, std::string value) = 0;
-  void setValue(TracerHandle *handle, const char *v, int len);
+  virtual void setValue(TracerHandle *handle, const char *v, int len) = 0;
   virtual TracerHandle *addSignal(std::string label, int type, int width) = 0;
   virtual void setTime(uint64_t t) = 0;
 
@@ -86,8 +86,8 @@ public:
     fstWriterSetUpscope(m_Fst);
   }
 
-  void setValue(TracerHandle *handle, std::string value);
-  void setValue(TracerHandle *handle, const char *v, int len);
+  void setValue(TracerHandle *handle, std::string value) override;
+  void setValue(TracerHandle *handle, const char *v, int len) override;
 
   TracerHandle *addSignal(std::string label, int type, int width) override
   {

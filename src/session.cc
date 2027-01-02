@@ -53,7 +53,7 @@ FstTracer::FstTracer(std::string fname)
 {
   m_Fst = fstWriterCreate(fname.c_str(), 1);
   if (m_Fst == NULL) {
-    fprintf(stderr, "cannot open trace.fst for writing\n");
+    fprintf(stderr, "cannot open %s for writing\n",fname.c_str());
     exit(1);
   }
   fstWriterSetTimescale(m_Fst, 1);
