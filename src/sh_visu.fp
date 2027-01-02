@@ -47,5 +47,5 @@ void main()
   int id   = depth0_end + int(uv.x*sqsz) + int(uv.y*sqsz)*sqsz;
   ivec2  o = id < num ? ivec2(outputs[id]&1u,(outputs[id]>>1u)&1u) : ivec2(0,0);
   vec2  c  = vec2(o.xy);
-  color    = vec4(c.x,c.yy,1.0);
+  color    = vec4(c.yy,c.x,1.0);
 }

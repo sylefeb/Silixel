@@ -202,7 +202,7 @@ void simulBegin_gpu(
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   // resolve constant cells
   ForIndex (c,2) {
-    
+
     int n = step_ends[0] - step_starts[0] + 1;
     g_ShSimul.begin();
     g_ShSimul.start_lut.set((uint)0);
@@ -218,13 +218,15 @@ void simulBegin_gpu(
     g_ShPosEdge.run(v3i((n / G) + ((n & (G - 1)) ? 1 : 0), 1, 1));
     g_ShPosEdge.end();
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-    
-    g_ShPosEdgeClocks.begin();
-    n = g_NumClocks;
-    g_ShPosEdgeClocks.num_clocks.set(g_NumClocks);
-    g_ShPosEdgeClocks.run(v3i((n / G) + ((n & (G - 1)) ? 1 : 0), 1, 1));
-    g_ShPosEdgeClocks.end();
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    if (g_NumClocks > 0) {
+      g_ShPosEdgeClocks.begin();
+      n = g_NumClocks;
+      g_ShPosEdgeClocks.num_clocks.set(g_NumClocks);
+      g_ShPosEdgeClocks.run(v3i((n / G) + ((n & (G - 1)) ? 1 : 0), 1, 1));
+      g_ShPosEdgeClocks.end();
+      glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    }
   }
   // init cells
   // Why a second time? Some of these registers may have been cleared after const resolve
