@@ -173,7 +173,7 @@ Please let me know what you thought, and feel free to [reach out on Mastodon](ht
 
 ## Silice simulation
 
-The directory in `src/silice_viewer` contains a tool using Silixel to simulate Silice designs. It is quite advanced and supports simulating many peripherals. You can get more details in its [README.md](src/silice_viewer/README.md).
+The directory in `src/silice_viewer` contains a tool using Silixel to simulate Silice designs. It is quite advanced and supports simulating many peripherals. You can get more details in its [README.md](https://github.com/sylefeb/silixel-silice-viewer/blob/main/README.md).
 
 Unfortunately, for lack of time I had to resort on LLM assistance to write this tool. This is contained in `src/silice_viewer/`.
 
