@@ -134,7 +134,7 @@ t_watch& Session::add_watch(string signal, const map<string, int>& indices, vect
   w.group_id = w.scope.empty() ? w.label : w.scope + "." + w.label;
   w.bit_index = index(w.name);
   w.lut_index = I->second;
-  w.handle = new FstTracer::FstTracerHandle(0, FST_VT_VCD_WIRE);
+  w.handle = std::make_shared<FstTracer::FstTracerHandle>(0, FST_VT_VCD_WIRE);
   _watches.push_back(w);
   return _watches.back();
 }
@@ -255,7 +255,10 @@ void Session::selectWatches()
     const t_lut& lut = m_Luts[signal.second >> 1];
     if (signal.first[0] != '$' && !(lut.external && lut.is_clock)) {
       auto &w = add_watch(signal.first, m_Indices, m_Watches);
-      dynamic_cast<FstTracer::FstTracerHandle*>(w.handle)->fst_type = FST_VT_VCD_WIRE;
+      auto h = dynamic_cast<FstTracer::FstTracerHandle *>(w.handle.get());
+      if (h != nullptr) {
+        h->fst_type = FST_VT_VCD_WIRE;
+      }
     }
   }
 }
@@ -340,7 +343,7 @@ void Session::traceGroup(t_watch_group& g, bool force)
     v[b.second] = ((m_Outputs[b.first >> 1] >> (b.first & 1)) & 1) ? '1' : '0';
   }
   if (force || v != g.prev) {
-    m_Tracer->setValue(g.first->handle, v);
+    m_Tracer->setValue(g.first->handle.get(), v);
     g.prev = v;
   }
 }
@@ -356,11 +359,11 @@ void Session::trace()
     if (!added.count(w.group_id)) {
       added.insert(w.group_id);
       setScope(m_Tracer,w.scope);
-      w.handle = m_Tracer->addSignal(w.label, FST_VT_VCD_REG, max(1, m_BitCounts[w.group_id]));
+      w.handle = shared_ptr<Tracer::TracerHandle>(m_Tracer->addSignal(w.label, FST_VT_VCD_REG, max(1, m_BitCounts[w.group_id])));
       unsetScope(m_Tracer,w.scope);
     }
   }
-  m_SigClock = m_Tracer->addSignal("clock", FST_VT_VCD_REG, 1);
+  m_SigClock = shared_ptr<Tracer::TracerHandle>(m_Tracer->addSignal("clock", FST_VT_VCD_REG, 1));
   traceSetup();
 }
 
@@ -393,7 +396,7 @@ void Session::callback(bool clock_high)
 void Session::step()
 {
   m_Tracer->setTime((m_Cycle << 1) + 0);
-  m_Tracer->setValue(m_SigClock, "0");
+  m_Tracer->setValue(m_SigClock.get(), "0");
   
   if (m_SimulNegEdge) {
     // external clocks go low
@@ -417,7 +420,7 @@ void Session::step()
   }
   
   m_Tracer->setTime((m_Cycle << 1) + 1);
-  m_Tracer->setValue(m_SigClock, "1");
+  m_Tracer->setValue(m_SigClock.get(), "1");
 
   simulPosEdge_cpu(m_Luts, m_Brams, m_Depths, (int)m_StepStarts.size(), m_Fanout, m_ComputeLists, m_Outputs);
 

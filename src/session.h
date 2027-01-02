@@ -126,7 +126,7 @@ typedef struct {
   std::string           label;     // display name
   int                   bit_index;
   int                   lut_index;
-  Tracer::TracerHandle *handle;
+  std::shared_ptr<Tracer::TracerHandle> handle;
 } t_watch;
 
 // traced signal grouped by watched bits for efficiency
@@ -164,7 +164,7 @@ protected:
   // design
   std::string                              m_Blif;
   bool                                     m_HasReset = false;
-  std::vector<uint>                        m_ExtClocks; // external clocks driving the design (typicall just one)
+  std::vector<uint32_t>                    m_ExtClocks; // external clocks driving the design (typicall just one)
   std::vector<t_lut>                       m_Luts;
   std::vector<t_bram>                      m_Brams;
   std::vector<std::pair<std::string,int> > m_Outbits;
@@ -186,7 +186,7 @@ protected:
   std::map<std::string, std::string>       m_Values;
   std::vector<t_watch_group>               m_WatchGroups;
   bool                                     m_SimulNegEdge = false; // whether negedge has to be simulated
-  Tracer::TracerHandle                    *m_SigClock = nullptr;
+  std::shared_ptr<Tracer::TracerHandle>    m_SigClock;
   // change detection of the traced groups
   std::vector<int>                         m_LutWatchGroupStart; // start of a LUT group in m_LutWatchGroupList
   std::vector<int>                         m_LutWatchGroupList;  // all the LUT groups one after the other
