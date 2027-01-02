@@ -70,8 +70,6 @@ ADD_EXECUTABLE(silixel_trace
 	silixel_trace.cc
 	session.cc
 	session.h
-	trace_out.h
-	watch.h
 	simul_cpu.cc
 	simul_cpu.h
 	blif.cc
@@ -91,7 +89,7 @@ TARGET_LINK_OPTIONS(silixel_trace PRIVATE
   -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1)
 ENDIF()
 
-ADD_SUBDIRECTORY(silice_viewer)
+# ADD_SUBDIRECTORY(silice_viewer)
 
 # install and paths
 

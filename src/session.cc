@@ -47,6 +47,24 @@ using namespace std;
 #include "blif.h"
 
 // -----------------------------------------------------------------------------
+// FST tracer implementation
+
+FstTracer::FstTracer(std::string fname)
+{
+  m_Fst = fstWriterCreate("./trace.fst", 1);
+  if (m_Fst == NULL) {
+    fprintf(stderr, "cannot open trace.fst for writing\n");
+    exit(1);
+  }
+  fstWriterSetTimescale(m_Fst, 1);
+}
+
+FstTracer::~FstTracer()
+{
+  fstWriterClose(m_Fst);
+}
+
+// -----------------------------------------------------------------------------
 // Helpers
 
 string base_name(string str)
@@ -102,8 +120,7 @@ t_watch& add_watch(string signal, const map<string, int>& indices, vector<t_watc
   w.group_id = w.scope.empty() ? w.label : w.scope + "." + w.label;
   w.bit_index = index(w.name);
   w.lut_index = I->second;
-  w.fst_handle = 0;
-  w.fst_type = FST_VT_VCD_WIRE;
+  w.handle = new FstTracer::FstTracerHandle(0, FST_VT_VCD_WIRE);
   _watches.push_back(w);
   return _watches.back();
 }
@@ -125,7 +142,7 @@ string fstScope(string scope)
   return R == g_FstRoots.end() ? scope : R->second + scope.substr(first.size());
 }
 
-void setFstScope(fstWriterContext *fst,string scope)
+void setFstScope(FstTracer *fst,string scope)
 {
   if (scope.empty()) {
     return;
@@ -133,11 +150,11 @@ void setFstScope(fstWriterContext *fst,string scope)
   vector<string> path;
   split(fstScope(scope), '.', path);
   for (auto node : path) {
-    fstWriterSetScope(fst, FST_ST_VCD_MODULE, node.c_str(), NULL);
+    fst->setScope(node);
   }
 }
 
-void unsetFstScope(fstWriterContext *fst,string scope)
+void unsetFstScope(FstTracer *fst,string scope)
 {
   if (scope.empty()) {
     return;
@@ -145,7 +162,7 @@ void unsetFstScope(fstWriterContext *fst,string scope)
   vector<string> path;
   split(scope, '.', path);
   for (auto node : path) {
-    fstWriterSetUpscope(fst);
+    fst->unSetScope(node);
   }
 }
 
@@ -224,7 +241,7 @@ void Session::selectWatches()
     const t_lut& lut = m_Luts[signal.second >> 1];
     if (signal.first[0] != '$' && !(lut.external && lut.is_clock)) {
       auto &w = add_watch(signal.first, m_Indices, m_Watches);
-      w.fst_type = FST_VT_VCD_WIRE;
+      dynamic_cast<FstTracer::FstTracerHandle*>(w.handle)->fst_type = FST_VT_VCD_WIRE;
     }
   }
 }
@@ -309,28 +326,28 @@ void Session::traceGroup(t_watch_group& g, bool force)
     v[b.second] = ((m_Outputs[b.first >> 1] >> (b.first & 1)) & 1) ? '1' : '0';
   }
   if (force || v != g.prev) {
-    fstWriterEmitValueChange(m_Fst, g.first->fst_handle, v.c_str());
+    m_Fst->setValue(g.first->handle, v);
     g.prev = v;
   }
 }
 
 // -----------------------------------------------------------------------------
 
-void Session::trace(fstWriterContext *fst)
+void Session::trace(string fname)
 {
-  m_Fst = fst;
-  fstWriterSetScope(m_Fst, FST_ST_VCD_MODULE, "top", NULL);
+  m_Fst = new FstTracer(fname);
+  m_Fst->setScope("top");
   // one variable per group of bits
   set<string> added;
   for (auto& w : m_Watches) {
     if (!added.count(w.group_id)) {
       added.insert(w.group_id);
       setFstScope(m_Fst,w.scope);
-      w.fst_handle = fstWriterCreateVar(m_Fst, FST_VT_VCD_REG, FST_VD_IMPLICIT, max(1, m_BitCounts[w.group_id]), w.label.c_str(), 0);
+      w.handle = m_Fst->addSignal(w.label, FST_VT_VCD_REG, max(1, m_BitCounts[w.group_id]));
       unsetFstScope(m_Fst,w.scope);
     }
   }
-  m_FstClock = fstWriterCreateVar(m_Fst, FST_VT_VCD_REG, FST_VD_IMPLICIT, 1, "clock", 0);
+  m_FstClock = m_Fst->addSignal("clock", FST_VT_VCD_REG, 1);
   traceSetup();
 }
 
@@ -362,8 +379,8 @@ void Session::callback(bool clock_high)
 
 void Session::step()
 {
-  fstWriterEmitTimeChange(m_Fst, (m_Cycle << 1) + 0);
-  fstWriterEmitValueChange(m_Fst, m_FstClock, "0");
+  m_Fst->setTime((m_Cycle << 1) + 0);
+  m_Fst->setValue(m_FstClock, "0");
   
   if (m_SimulNegEdge) {
     // external clocks go low
@@ -386,8 +403,8 @@ void Session::step()
     }
   }
   
-  fstWriterEmitTimeChange(m_Fst, (m_Cycle << 1) + 1);
-  fstWriterEmitValueChange(m_Fst, m_FstClock, "1");
+  m_Fst->setTime((m_Cycle << 1) + 1);
+  m_Fst->setValue(m_FstClock, "1");
 
   simulPosEdge_cpu(m_Luts, m_Brams, m_Depths, (int)m_StepStarts.size(), m_Fanout, m_ComputeLists, m_Outputs);
 

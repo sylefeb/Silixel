@@ -39,31 +39,105 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <string>
 #include <map>
 #include <functional>
-using namespace std;
 
 #include "simul_cpu.h"
 
 #include "fstapi/fstapi.h"
 
+// -----------------------------------------------------------------------------
+
+class Tracer
+{
+public:
+  Tracer() { }
+  virtual ~Tracer() { }
+
+  class TracerHandle { public: virtual ~TracerHandle() {} };
+
+  virtual void setScope(std::string scope) = 0;
+  virtual void unSetScope(std::string scope) = 0;
+  virtual void setValue(TracerHandle *handle, std::string value) = 0;
+  virtual TracerHandle *addSignal(std::string label, int type, int width) = 0;
+  virtual void setTime(uint64_t t) = 0;
+
+};
+
+class FstTracer : public Tracer
+{
+private:
+
+  fstWriterContext *m_Fst = NULL;
+
+public:
+
+  FstTracer() { }
+  FstTracer(std::string fname);
+
+  virtual ~FstTracer();
+
+  void setScope(std::string scope) override
+  {
+    fstWriterSetScope(m_Fst, FST_ST_VCD_MODULE, scope.c_str(), NULL);
+  }
+
+  void unSetScope(std::string scope) override
+  {
+    fstWriterSetUpscope(m_Fst);
+  }
+
+  void setValue(TracerHandle *handle, std::string value) override
+  {
+    auto h = dynamic_cast<FstTracerHandle *>(handle);
+    sl_assert(h != nullptr);
+    fstWriterEmitValueChange(m_Fst, h->fst_handle, value.c_str());
+  }
+
+  TracerHandle *addSignal(std::string label, int type, int width) override
+  {
+    fstHandle h = fstWriterCreateVar(m_Fst, (fstVarType)type, FST_VD_IMPLICIT, width, label.c_str(), 0);
+    return new FstTracerHandle(h, (fstVarType)type);
+  }
+
+  void setTime(uint64_t t) override
+  {
+    fstWriterEmitTimeChange(m_Fst, t);
+  }
+
+  class FstTracerHandle : public TracerHandle
+  {
+  public:
+    FstTracerHandle() { }
+    FstTracerHandle(fstHandle fst_handle_, fstVarType fst_type_)
+    {
+      fst_handle = fst_handle_;
+      fst_type = fst_type_;
+    }
+    fstHandle  fst_handle;
+    fstVarType fst_type;
+  } t_traced_signal;
+
+};
+
+// -----------------------------------------------------------------------------
+
 // traced signal
 typedef struct {
-  string     name;
-  string     base_name;
-  string     scope;     // hierarchical scope (dot separated)
-  string     group_id;  // key to group the bits of a variable
-  string     label;     // display name
-  int        bit_index;
-  int        lut_index;
-  fstHandle  fst_handle;
-  fstVarType fst_type;
+  std::string           name;
+  std::string           base_name;
+  std::string           scope;     // hierarchical scope (dot separated)
+  std::string           group_id;  // key to group the bits of a signal
+  std::string           label;     // display name
+  int                   bit_index;
+  int                   lut_index;
+  Tracer::TracerHandle *handle;
 } t_watch;
 
 // traced signal grouped by watched bits for efficiency
 typedef struct {
-  const t_watch         *first; // first watch of the group (FST handle, names)
-  vector<pair<int,int> > bits;  // pair <watched signal index, position in value>
-  string                *value; // current value (in the map of values)
-  string                 prev;  // last traced value
+  const t_watch                    *first; // first watch of the group (FST handle, names)
+  std::vector<std::pair<int, int> > bits;  // pair <watched signal index, position in value>
+  std::string                      *value; // current value (in the map of values)
+  std::string                       prev;  // last traced value
 } t_watch_group;
 
 // -----------------------------------------------------------------------------
@@ -83,43 +157,43 @@ protected:
 
   // selects the watches, by default all signals of the netlist
   virtual void selectWatches();
-  // adds more variables to the trace
+  // adds more signals to the trace
   virtual void traceSetup() {}
-  // traces the values of these variables, at the end of each cycle
+  // traces the values of these signals, at the end of each cycle
   virtual void traceStep()  {}
 
-  string                    m_Blif;
-  bool                      m_HasReset = false;
+  std::string                              m_Blif;
+  bool                                     m_HasReset = false;
   // design
-  vector<uint>              m_ExtClocks; // external clocks driving the design (typicall just one)
-  vector<t_lut>             m_Luts;
-  vector<t_bram>            m_Brams;
-  vector<pair<string,int> > m_Outbits;
-  vector<int>               m_Ones;
-  map<string, int>          m_Indices;
-  vector<int>               m_StepStarts;
-  vector<int>               m_StepEnds;
-  vector<uchar>             m_Depths;
-  vector<int>               m_Fanout;
+  std::vector<uint>                        m_ExtClocks; // external clocks driving the design (typicall just one)
+  std::vector<t_lut>                       m_Luts;
+  std::vector<t_bram>                      m_Brams;
+  std::vector<std::pair<std::string,int> > m_Outbits;
+  std::vector<int>                         m_Ones;
+  std::map<std::string, int>               m_Indices;
+  std::vector<int>                         m_StepStarts;
+  std::vector<int>                         m_StepEnds;
+  std::vector<uchar>                       m_Depths;
+  std::vector<int>                         m_Fanout;
   // simulation state
-  vector<uchar>             m_Outputs;
-  vector<int>               m_ComputeLists;
-  int                       m_Cycle      = 0;
-  bool                      m_Propagate  = false;
-  function<void(bool)>      m_Callback;
+  std::vector<uchar>                       m_Outputs;
+  std::vector<int>                         m_ComputeLists;
+  int                                      m_Cycle      = 0;
+  bool                                     m_Propagate  = false;
+  std::function<void(bool)>                m_Callback;
   // traced signals
-  fstWriterContext         *m_Fst = NULL;
-  vector<t_watch>           m_Watches;
-  map<string, int>          m_BitCounts;
-  map<string, string>       m_Values;
-  vector<t_watch_group>     m_WatchGroups;
-  bool                      m_SimulNegEdge = false; // whether negedge has to be simulated
-  fstHandle                 m_FstClock = 0;
+  FstTracer                               *m_Fst = nullptr;
+  std::vector<t_watch>                     m_Watches;
+  std::map<std::string, int>               m_BitCounts;
+  std::map<std::string, std::string>       m_Values;
+  std::vector<t_watch_group>               m_WatchGroups;
+  bool                                     m_SimulNegEdge = false; // whether negedge has to be simulated
+  FstTracer::TracerHandle                 *m_FstClock = nullptr;
   // change detection of the traced groups
-  vector<int>               m_LutWatchGroupStart; // start of a LUT group in m_LutWatchGroupList
-  vector<int>               m_LutWatchGroupList;  // all the LUT groups one after the other
-  vector<uint64_t>          m_OutputsSnapshot;    // record of all D/Q outputs for change detection
-  vector<uchar>             m_DirtyWatchGroups;   // indicates which groups changed
+  std::vector<int>                         m_LutWatchGroupStart; // start of a LUT group in m_LutWatchGroupList
+  std::vector<int>                         m_LutWatchGroupList;  // all the LUT groups one after the other
+  std::vector<uint64_t>                    m_OutputsSnapshot;    // record of all D/Q outputs for change detection
+  std::vector<uchar>                       m_DirtyWatchGroups;   // indicates which groups changed
 
 public:
 
@@ -130,9 +204,9 @@ public:
   Session& operator=(const Session&) = delete;
 
   // load the design
-  void   load(string blif_path);
-  // add variable traces (FST)
-  void   trace(fstWriterContext *fst);
+  void   load(std::string blif_path);
+  // start tracing signals
+  void   trace(std::string fname);
   // simulate one cycle
   void   step();
   // callback(clock_high), called after half cycles
@@ -143,9 +217,9 @@ public:
   // sets an input signal (propagates after the callback)
   void   setSignal(int sig, bool v);
 
-  int                          cycle()          const { return m_Cycle; }
-  const map<string, int>&      signalToIndex()  const { return m_Indices; }
-  const vector<t_watch_group>& watchGroups()    const { return m_WatchGroups; }
+  int                               cycle()          const { return m_Cycle; }
+  const std::map<std::string, int>& signalToIndex()  const { return m_Indices; }
+  const std::vector<t_watch_group>& watchGroups()    const { return m_WatchGroups; }
 
 };
 
